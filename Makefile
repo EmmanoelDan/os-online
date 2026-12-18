@@ -1,6 +1,6 @@
 DB_URL ?= postgres://osonline:osonline@localhost:5432/osonline?sslmode=disable
 
-.PHONY: db dev-api dev-web test up
+.PHONY: db dev-api dev-web test up e2e
 
 db:        ## Sobe só o Postgres
 	docker compose up -d db
@@ -16,3 +16,6 @@ test:      ## Testes unitários + integração
 
 up:        ## Tudo em Docker, como em produção
 	docker compose up --build
+
+e2e:       ## Testes ponta a ponta (precisa do sistema rodando em localhost:8080, ex.: make up)
+	cd frontend && npx playwright install chromium && npm run e2e

@@ -54,9 +54,68 @@ jobs:
       - run: npm test
       - run: npm run build
 
-  docker:
+  e2e:
+    # Sobe o sistema de verdade (binário Go com o front embutido + Postgres) e roda os fluxos
+    # principais no navegador, com verificação de acessibilidade (axe) e de CSP.
     runs-on: ubuntu-latest
     needs: [backend, frontend]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: osonline_e2e
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build do front
+        working-directory: frontend
+        run: npm ci && npm run build
+      - name: Build da API com o front embutido
+        run: cp -r frontend/dist/. backend/web/dist/ && cd backend && go build -o ../os-online ./cmd/api
+      - name: Sobe a aplicação
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/osonline_e2e?sslmode=disable
+          JWT_SECRET: segredo-so-para-o-ci-segredo-so-para-o-ci
+          SEED_DEMO: "true"
+          # Os testes simulam um IP por teste via X-Forwarded-For, como atrás de um proxy.
+          TRUSTED_PROXY_HOPS: "1"
+        run: |
+          ./os-online > app.log 2>&1 &
+          for i in $(seq 1 30); do curl -fs localhost:8080/healthz && exit 0; sleep 1; done
+          cat app.log; exit 1
+      - name: Navegador do Playwright
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Testes ponta a ponta
+        working-directory: frontend
+        run: npm run e2e
+      - name: Relatório e log em caso de falha
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-report
+          path: |
+            frontend/playwright-report
+            frontend/test-results
+            app.log
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: [backend, frontend, e2e]
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t os-online .
