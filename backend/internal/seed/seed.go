@@ -1,23 +1,23 @@
-// Package seed cria (e recria) a conta de demonstração usada no deploy público.
+// Package seed cria as assistências de demonstração: uma por visitante, descartável (R01).
 package seed
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"slices"
 	"time"
 
-	"osonline/internal/auth"
 	"osonline/internal/domain"
 	"osonline/internal/store"
 )
 
-const (
-	DemoEmail    = "demo@osonline.dev"
-	DemoPassword = "demo1234"
-)
+// unusablePassword não é um hash válido: CheckPassword sempre falha, então ninguém entra
+// numa demo com senha. O acesso é só pelo token devolvido em POST /api/demo.
+const unusablePassword = "!demo"
 
 type demoOrder struct {
 	customer  string
@@ -61,18 +61,18 @@ var orders = []demoOrder{
 		[]domain.Status{domain.StatusDiagnosing, domain.StatusAwaitingApproval, domain.StatusRepairing, domain.StatusReady, domain.StatusDelivered}, nil},
 }
 
-// ResetDemo apaga a empresa demo (cascata) e cria tudo de novo com datas realistas.
-func ResetDemo(ctx context.Context, db *sql.DB, s *store.Store, passwordIter int) error {
-	if _, err := db.ExecContext(ctx, `DELETE FROM organizations WHERE is_demo`); err != nil {
-		return fmt.Errorf("limpando demo: %w", err)
+// CreateDemo cria uma assistência demo nova, só para quem pediu, com 12 ordens em todos
+// os status e datas realistas.
+func CreateDemo(ctx context.Context, db *sql.DB, s *store.Store) (domain.User, error) {
+	suffix := make([]byte, 8)
+	if _, err := rand.Read(suffix); err != nil {
+		return domain.User{}, err
 	}
-	hash, err := auth.HashPassword(DemoPassword, passwordIter)
+	// .invalid é um domínio reservado (RFC 2606): nunca vai existir caixa de e-mail real.
+	email := "demo-" + hex.EncodeToString(suffix) + "@demo.invalid"
+	user, err := s.CreateOrganization(ctx, "Conserta Já Assistência Técnica", "Ana Ribeiro", email, unusablePassword, true)
 	if err != nil {
-		return err
-	}
-	user, err := s.CreateOrganization(ctx, "Conserta Já Assistência Técnica", "Ana Ribeiro", DemoEmail, hash, true)
-	if err != nil {
-		return fmt.Errorf("criando org demo: %w", err)
+		return user, fmt.Errorf("criando org demo: %w", err)
 	}
 
 	now := time.Now()
@@ -87,29 +87,49 @@ func ResetDemo(ctx context.Context, db *sql.DB, s *store.Store, passwordIter int
 			PriceCents:    d.price,
 		}
 		if err := in.Validate(); err != nil { // mesma validação e normalização da API
-			return fmt.Errorf("dado de demo inválido (%s): %w", d.customer, err)
+			return user, fmt.Errorf("dado de demo inválido (%s): %w", d.customer, err)
 		}
 		o, err := s.CreateOrder(ctx, user.OrgID, user.ID, in)
 		if err != nil {
-			return err
+			return user, err
 		}
 		if d.diagnosis != "" {
 			diag := d.diagnosis
 			if _, err := s.UpdateOrder(ctx, user.OrgID, o.ID, user.ID, store.UpdateOrderInput{Diagnosis: &diag}); err != nil {
-				return err
+				return user, err
 			}
 		}
 		for _, st := range d.path {
 			if _, err := s.ChangeStatus(ctx, user.OrgID, o.ID, user.ID, st, d.notes[st]); err != nil {
-				return fmt.Errorf("ordem %d -> %s: %w", o.Number, st, err)
+				return user, fmt.Errorf("ordem %d -> %s: %w", o.Number, st, err)
 			}
 		}
 		if err := backdate(ctx, db, o.ID, now.Add(-time.Duration(d.daysAgo)*24*time.Hour-3*time.Hour), len(d.path)); err != nil {
-			return err
+			return user, err
 		}
 	}
-	slog.Info("conta demo recriada", "email", DemoEmail, "ordens", len(orders))
-	return nil
+	slog.Info("demo criada", "org", user.OrgID)
+	return user, nil
+}
+
+// CleanupDemos apaga as demos mais velhas que maxAge e, se ainda sobrarem mais que
+// maxActive, as mais antigas além do limite. Protege o banco gratuito contra cliques em massa.
+// Só toca em organizações com is_demo = true.
+func CleanupDemos(ctx context.Context, db *sql.DB, maxAge time.Duration, maxActive int) (int64, error) {
+	res, err := db.ExecContext(ctx,
+		`DELETE FROM organizations WHERE is_demo AND (
+		   created_at < now() - make_interval(secs => $1)
+		   OR id IN (SELECT id FROM organizations WHERE is_demo
+		             ORDER BY created_at DESC OFFSET $2))`,
+		maxAge.Seconds(), maxActive)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	if n > 0 {
+		slog.Info("demos removidas", "quantidade", n)
+	}
+	return n, nil
 }
 
 // backdate espalha os eventos da ordem a partir de start, terminando antes de "agora".

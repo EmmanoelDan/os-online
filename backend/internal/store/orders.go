@@ -3,9 +3,11 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"osonline/internal/domain"
 )
@@ -60,7 +62,34 @@ func (in *UpdateOrderInput) Validate() error {
 type OrderFilter struct {
 	Status domain.Status
 	Query  string
-	Open   bool // só ordens fora de entregue/cancelado
+	Open   bool   // só ordens fora de entregue/cancelado
+	Limit  int    // tamanho da página (1 a 100)
+	Cursor string // devolvido pela página anterior; vazio = primeira página
+}
+
+const (
+	DefaultPageSize = 50
+	MaxPageSize     = 100
+)
+
+// O cursor aponta para a última ordem da página: (created_at, id). Paginar por cursor, e
+// não por OFFSET, mantém as páginas estáveis quando ordens novas entram no meio (DEF-05).
+func encodeCursor(o domain.Order) string {
+	raw := o.CreatedAt.UTC().Format(time.RFC3339Nano) + "|" + o.ID
+	return base64.RawURLEncoding.EncodeToString([]byte(raw))
+}
+
+func decodeCursor(c string) (time.Time, string, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(c)
+	if err != nil {
+		return time.Time{}, "", err
+	}
+	ts, id, ok := strings.Cut(string(raw), "|")
+	if !ok || len(id) != 36 {
+		return time.Time{}, "", errors.New("cursor malformado")
+	}
+	t, err := time.Parse(time.RFC3339Nano, ts)
+	return t, id, err
 }
 
 const orderCols = `so.id, so.number, so.device, so.reported_issue, so.diagnosis, so.status, so.price_cents,
@@ -128,7 +157,20 @@ func (s *Store) CreateOrder(ctx context.Context, orgID, authorID string, in Crea
 	return s.GetOrder(ctx, orgID, id)
 }
 
-func (s *Store) ListOrders(ctx context.Context, orgID string, f OrderFilter) ([]domain.Order, error) {
+// ListOrders devolve uma página e o cursor da próxima ("" quando acabou).
+func (s *Store) ListOrders(ctx context.Context, orgID string, f OrderFilter) ([]domain.Order, string, error) {
+	if f.Limit <= 0 || f.Limit > MaxPageSize {
+		f.Limit = DefaultPageSize
+	}
+	var afterTime, afterID any
+	if f.Cursor != "" {
+		t, id, err := decodeCursor(f.Cursor)
+		if err != nil {
+			return nil, "", &domain.ValidationError{Fields: map[string]string{"cursor": "cursor inválido"}}
+		}
+		afterTime, afterID = t, id
+	}
+	// Busca uma a mais que o tamanho da página para saber se existe próxima.
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT `+orderCols+` FROM service_orders so JOIN customers c ON c.id = so.customer_id
 		 WHERE so.org_id = $1
@@ -136,21 +178,35 @@ func (s *Store) ListOrders(ctx context.Context, orgID string, f OrderFilter) ([]
 		   AND (NOT $3 OR so.status NOT IN ('entregue', 'cancelado'))
 		   AND ($4 = '' OR so.device ILIKE $5 OR c.name ILIKE $5
 		        OR so.number::text = ltrim($4, '#0') OR so.tracking_code = upper($4))
-		 ORDER BY so.created_at DESC LIMIT 200`,
-		orgID, string(f.Status), f.Open, strings.TrimSpace(f.Query), likePattern(f.Query))
+		   AND ($6::timestamptz IS NULL OR (so.created_at, so.id) < ($6::timestamptz, $7::uuid))
+		 ORDER BY so.created_at DESC, so.id DESC
+		 LIMIT $8`,
+		orgID, string(f.Status), f.Open, strings.TrimSpace(f.Query), likePattern(f.Query),
+		afterTime, afterID, f.Limit+1)
+	if isInvalidUUID(err) {
+		return nil, "", &domain.ValidationError{Fields: map[string]string{"cursor": "cursor inválido"}}
+	}
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer rows.Close()
 	out := []domain.Order{}
 	for rows.Next() {
 		o, err := scanOrder(rows)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		out = append(out, o)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
+	next := ""
+	if len(out) > f.Limit {
+		out = out[:f.Limit]
+		next = encodeCursor(out[len(out)-1])
+	}
+	return out, next, nil
 }
 
 func (s *Store) GetOrder(ctx context.Context, orgID, id string) (domain.Order, error) {
