@@ -3,7 +3,7 @@ import { Link, useLocation, useParams } from 'react-router-dom'
 import { api, ApiError, STATUS_LABEL, type Order, type Status } from '../api'
 import { Alert, Field, Spinner, StatusBadge, TextArea } from '../components/ui'
 import { Timeline } from '../components/Timeline'
-import { centsToInput, fmtDateTime, money, pad, parseMoney } from '../format'
+import { centsToInput, fmtDateTime, formatPhone, money, pad, parseMoney } from '../format'
 
 const ACTION_LABEL: Partial<Record<Status, string>> = {
   em_analise: 'Iniciar análise',
@@ -29,7 +29,7 @@ export function OrderDetail() {
   if (!order) return <Spinner />
 
   const trackUrl = `${window.location.origin}/acompanhar/${order.tracking_code}`
-  const phoneDigits = order.customer.phone.replace(/\D/g, '')
+  const phoneDigits = order.customer.phone
   const waText = encodeURIComponent(
     `Olá, ${order.customer.name.split(' ')[0]}! Acompanhe o reparo do seu ${order.device} por aqui: ${trackUrl}`,
   )
@@ -76,7 +76,7 @@ export function OrderDetail() {
           <section className="card">
             <h2>Cliente</h2>
             <p className="strong">{order.customer.name}</p>
-            <p className="muted">{order.customer.phone || 'Sem telefone'}</p>
+            <p className="muted">{order.customer.phone ? formatPhone(order.customer.phone) : 'Sem telefone'}</p>
           </section>
 
           <section className="card">
@@ -99,19 +99,24 @@ function DiagnosisForm({ order, onSaved }: { order: Order; onSaved: (o: Order) =
   const [diagnosis, setDiagnosis] = useState(order.diagnosis)
   const [price, setPrice] = useState(centsToInput(order.price_cents))
   const [fields, setFields] = useState<Record<string, string>>({})
+  const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const locked = order.status === 'entregue' || order.status === 'cancelado'
   const dirty = diagnosis !== order.diagnosis || parseMoney(price) !== order.price_cents
 
   async function save() {
     const cents = parseMoney(price)
-    if (Number.isNaN(cents)) return setFields({ price_cents: 'valor inválido' })
+    if (Number.isNaN(cents)) return setFields({ price_cents: 'Valor inválido. Use o formato 1.500,00' })
     setBusy(true)
+    setError('')
     try {
       onSaved(await api.updateOrder(order.id, { diagnosis, price_cents: cents }))
       setFields({})
     } catch (e) {
-      if (e instanceof ApiError) setFields(e.fields)
+      if (e instanceof ApiError) {
+        setFields(e.fields)
+        if (e.code !== 'validation') setError(e.message)
+      } else setError('Erro ao salvar.')
     } finally {
       setBusy(false)
     }
@@ -129,10 +134,11 @@ function DiagnosisForm({ order, onSaved }: { order: Order; onSaved: (o: Order) =
   }
   return (
     <div className="diagnosis">
+      <Alert>{error}</Alert>
       <TextArea label="Diagnóstico técnico" rows={3} value={diagnosis} onChange={(e) => setDiagnosis(e.target.value)}
         error={fields.diagnosis} placeholder="O que foi encontrado e o que será feito" />
       <Field label="Valor do serviço (R$)" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)}
-        error={fields.price_cents} placeholder="0,00" />
+        error={fields.price_cents} placeholder="0,00" hint="Toda mudança de valor fica registrada no histórico" />
       <button className="btn btn-primary btn-sm" onClick={save} disabled={!dirty || busy}>{busy ? 'Salvando…' : 'Salvar'}</button>
     </div>
   )

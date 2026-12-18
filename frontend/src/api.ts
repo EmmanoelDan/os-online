@@ -38,6 +38,7 @@ export interface Customer {
 }
 
 export interface OrderEvent {
+  kind: 'status' | 'price_change'
   status: Status
   status_label: string
   note: string
