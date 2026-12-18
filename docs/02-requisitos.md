@@ -1,6 +1,6 @@
 # 2. Requisitos
 
-> Versão 0.2 · 17/12/2026 · atualizado após a [Sprint 1](sprints/sprint-1.md)
+> Versão 0.3 · 17/12/2026 · atualizado após a [Sprint 2](sprints/sprint-2.md)
 
 **Como ler este documento:**
 - **Prioridade (MoSCoW):** **M** = obrigatório na v1.0, **S** = deveria ter, **C** = pode ter, **W** = não agora.
@@ -36,14 +36,14 @@
 | ID | Requisito | Prio | Status | Critérios de aceite |
 |---|---|---|---|---|
 | RF11 | Abrir OS com cliente, aparelho, defeito relatado e valor estimado opcional | M | ✅ | Nasce em `recebido`, com número sequencial da assistência e código de acompanhamento; gera o primeiro evento |
-| RF12 | Listar ordens filtrando por status, "em aberto" ou todas | M | 🟡 | A lista é cortada em 200 itens sem aviso (DEF-05) |
+| RF12 | Listar ordens filtrando por status, "em aberto" ou todas | M | ✅ | Paginada (RF19); o rodapé mostra quantas ordens já foram carregadas |
 | RF13 | Buscar ordens por cliente, aparelho, número ou código | M | ✅ | O texto é buscado literalmente (`%` e `_` não são curinga); número aceita `#0012` ou `12` |
 | RF14 | Registrar diagnóstico técnico e valor do serviço | M | ✅ | Valor aceita `1.500`, `1.500,00` e `250,5`; entrada ambígua (`1,500`) é recusada com mensagem. Respeita RN05 e RN06 |
 | RF15 | Avançar o status seguindo o fluxo, com mensagem opcional para o cliente | M | ✅ | A interface só mostra os próximos status válidos; a API devolve 409 para transições inválidas; cancelar pede confirmação |
 | RF16 | Ver o histórico da OS com status, data, mensagem e autor | M | ✅ | |
 | RF17 | Corrigir aparelho e defeito relatado depois da abertura | S | ❌ | |
 | RF18 | Gerar comprovante de entrada para imprimir (PDF) | C | ❌ | Prática comum no balcão: o cliente leva o papel com número e código |
-| RF19 | Paginar listas longas | S | ❌ | Ligado ao DEF-05 |
+| RF19 | Paginar listas longas | S | ✅ | Por cursor, 50 por página (máx. 100 via `limit`), mais novas primeiro, sem repetir nem pular quando entram ordens novas; botão "Carregar mais". A busca de clientes devolve as 50 melhores correspondências por decisão: é autocompletar, não listagem |
 
 ### Cliente final
 
@@ -58,7 +58,7 @@
 | ID | Requisito | Prio | Status | Critérios de aceite |
 |---|---|---|---|---|
 | RF23 | Painel com indicadores: em aberto, aguardando aprovação, prontas, faturamento de 30 dias | M | ✅ | Os cartões de "aguardando" e "prontas" filtram a lista ao clicar |
-| RF24 | Conta demo com um clique, recriada periodicamente | M | ✅ | Recriada na subida e a cada 6 h; faixa avisando que é a demo; 12 ordens em todos os status |
+| RF24 | Demo com um clique, sem cadastro | M | ✅ | Cada clique cria uma assistência **só daquele visitante**, com 12 ordens em todos os status; apagada em até 6 h (`DEMO_TTL`) ou na hora pelo próprio visitante; no máximo 200 ao mesmo tempo; 5 seguidas por IP ([ADR-10](03-arquitetura.md#adr-10-demo-descartável-por-visitante)) |
 
 ---
 
@@ -103,13 +103,13 @@
 | RNF05 | Segurança | Validar toda entrada no servidor | Campos desconhecidos recusados; tamanho máximo do corpo 1 MB; limites de tamanho por campo; formato de telefone | ✅ |
 | RNF06 | Segurança | Proteger o token de sessão | Hoje fica no `localStorage`, que é lido por qualquer script da página; não há revogação | 🟡 risco aceito, ver R02 |
 | RNF07 | Segurança | Nenhum segredo no repositório | Segredos apenas em variáveis de ambiente; `.env` no `.gitignore` | ✅ |
-| RNF08 | Privacidade (LGPD) | Tratar dados pessoais de clientes finais | Política de privacidade publicada; coleta mínima (nome e telefone); forma de excluir cliente e dados | ❌ |
-| RNF09 | Desempenho | Listagem e painel rápidos | p95 < 300 ms com 5 mil OS por assistência (servidor já acordado). **Ainda não medido** | ❌ |
+| RNF08 | Privacidade (LGPD) | Tratar dados pessoais de clientes finais | Política de privacidade em `/privacidade`; aviso de projeto de demonstração no cadastro; coleta mínima (nome e telefone); exclusão imediata da conta com todos os dados em "Minha conta"; `robots.txt` impede a indexação dos links de clientes | ✅ |
+| RNF09 | Desempenho | Listagem e painel rápidos | p95 < 300 ms com 5 mil OS por assistência (servidor já acordado). **Medido:** p95 de 14 a 64 ms em todos os cenários (local; ver 4.6). Falta repetir em produção | ✅ |
 | RNF10 | Disponibilidade | Saúde verificável e reinício limpo | `/healthz` testa o banco ✅; graceful shutdown ✅; acordar do plano gratuito em ≤ 40 s (aceito) | ✅ |
-| RNF11 | Recuperação | Backup e restauração do banco | Procedimento documentado e testado uma vez | ❌ |
-| RNF12 | Manutenibilidade | Qualidade garantida no CI | `gofmt`, `go vet`, testes com `-race`, testes do front (Vitest) e build Docker obrigatórios em cada push ✅; cobertura do backend ≥ 70% (hoje 76%) ✅ | ✅ |
-| RNF13 | Manutenibilidade | Testes do front-end | Testes unitários das funções de formatação ✅ (Vitest, 28 casos); teste ponta a ponta do fluxo principal no CI ❌ | ❌ |
+| RNF11 | Recuperação | Backup e restauração do banco | Procedimento em [06-operacao.md](06-operacao.md) e restauração testada em 17/12/2026 (contagens e checksum idênticos) | ✅ |
+| RNF12 | Manutenibilidade | Qualidade garantida no CI | `gofmt`, `go vet`, testes com `-race`, testes do front (Vitest), testes ponta a ponta (Playwright + axe) e build Docker obrigatórios em cada push ✅; cobertura do backend ≥ 70% (hoje 78%) ✅ | ✅ |
+| RNF13 | Manutenibilidade | Testes do front-end | Testes unitários (Vitest, 28 casos) e 7 testes ponta a ponta (Playwright) no CI, rodando contra o sistema de verdade | ✅ |
 | RNF14 | Usabilidade | Funcionar no celular | Sem rolagem horizontal a partir de 360 px de largura; verificado em 390 px | ✅ |
-| RNF15 | Acessibilidade | WCAG 2.1 nível AA nas telas principais | Contraste, navegação por teclado e rótulos. Base feita (rótulos, foco visível, `aria-*`), **auditoria pendente** | 🟡 |
+| RNF15 | Acessibilidade | WCAG 2.1 nível AA nas telas principais | Nenhuma violação grave ou crítica do axe (WCAG 2.1 A/AA) em 9 telas, verificado no CI a cada push; Lighthouse 100 em acessibilidade | ✅ |
 | RNF16 | Observabilidade | Diagnosticar problemas em produção | Logs JSON estruturados com rota, status, duração e IP do cliente ✅; captura de erros e métricas ❌ | 🟡 |
 | RNF17 | Portabilidade | Rodar igual em qualquer máquina | `docker compose up` sobe tudo; imagem distroless, usuário não-root | ✅ |

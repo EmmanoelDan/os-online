@@ -1,6 +1,6 @@
 # 5. Backlog e plano até a v1.0
 
-> Versão 0.2 · 17/12/2026 · Sprint 1 concluída
+> Versão 0.3 · 17/12/2026 · Sprints 1 e 2 concluídas
 
 ## 5.1 Critério para divulgar (v1.0)
 
@@ -9,11 +9,11 @@ O projeto só vai para o currículo e para o LinkedIn quando **todos** os itens 
 - [x] Defeitos 🔴 corrigidos, cada um com teste de regressão: DEF-01, DEF-02
 - [x] Regras de negócio garantidas na API: DEF-03, DEF-04
 - [x] Cabeçalhos de segurança: DEF-08
-- [ ] Teste ponta a ponta do fluxo principal rodando no CI (RNF13)
+- [x] Teste ponta a ponta do fluxo principal rodando no CI (RNF13)
 - [x] Testes do front para as funções de dinheiro (Vitest)
-- [ ] Aviso de projeto de demonstração e política de privacidade mínima (RNF08, R03)
-- [ ] Risco da demo compartilhada tratado (R01)
-- [ ] Medição de desempenho registrada (RNF09) e auditoria Lighthouse ≥ 90 em acessibilidade (RNF15)
+- [x] Aviso de projeto de demonstração e política de privacidade mínima (RNF08, R03)
+- [x] Risco da demo compartilhada tratado (R01)
+- [x] Medição de desempenho registrada (RNF09) e auditoria Lighthouse ≥ 90 em acessibilidade (RNF15)
 - [ ] Deploy no ar com o link da demo no README e no portfólio
 
 ## 5.2 Itens priorizados
@@ -31,16 +31,16 @@ Estimativa em pontos relativos (1 = poucas horas, 5 = alguns dias).
 | 5 | CSP e HSTS + teste dos headers | DEF-08 | 1 | ✅ |
 | 6 | Escapar curingas na busca + validar telefone | DEF-06, DEF-07 | 1 | ✅ |
 
-### Sprint 2: pronto para divulgar (obrigatório)
+### Sprint 2: pronto para divulgar ✅ concluída em 17/12/2026 ([relatório](sprints/sprint-2.md))
 
-| # | Item | Origem | Pts |
-|---|---|---|---|
-| 7 | Teste E2E com Playwright no CI (demo → abrir OS → avançar status → link público) | RNF13 | 3 |
-| 8 | Paginação nas listas de ordens e clientes | DEF-05, RF19 | 3 |
-| 9 | Demo: reset de 1 h ou assistência demo por visitante | R01 | 2 |
-| 10 | Página de privacidade + aviso de demonstração | RNF08 | 1 |
-| 11 | Teste de carga com k6 e Lighthouse; registrar os números neste documento | RNF09, RNF15 | 2 |
-| 12 | Dependabot + procedimento de backup documentado | 4.4, RNF11 | 1 |
+| # | Item | Origem | Pts | Situação |
+|---|---|---|---|---|
+| 7 | Teste E2E com Playwright no CI (demo → abrir OS → avançar status → link público) | RNF13 | 3 | ✅ 7 cenários, com axe e verificação de CSP |
+| 8 | Paginação nas listas de ordens e clientes | DEF-05, RF19 | 3 | ✅ ordens; clientes ficaram como autocompletar (decisão) |
+| 9 | Demo: reset de 1 h ou assistência demo por visitante | R01 | 2 | ✅ demo por visitante (ADR-10) |
+| 10 | Página de privacidade + aviso de demonstração | RNF08 | 1 | ✅ + exclusão da conta |
+| 11 | Teste de carga e Lighthouse; registrar os números | RNF09, RNF15 | 2 | ✅ `cmd/loadtest` no lugar do k6 (ver relatório) |
+| 12 | Dependabot + procedimento de backup documentado | 4.4, RNF11 | 1 | ✅ + restauração testada |
 
 ### Depois da v1.0 (deveria ter)
 

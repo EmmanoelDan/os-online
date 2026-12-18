@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/SEU-USUARIO/os-online/actions/workflows/ci.yml/badge.svg)](https://github.com/SEU-USUARIO/os-online/actions/workflows/ci.yml)
 
-🔗 **Demo:** https://os-online.onrender.com (clique em *Entrar na conta demo*)
+🔗 **Demo:** https://os-online.onrender.com (clique em *Entrar na conta demo*: cada visitante ganha uma assistência só dele, sem cadastro)
 > O plano gratuito do Render hiberna o serviço depois de 15 min sem acesso, então o primeiro acesso pode levar uns 30 s.
 
 ![Painel](docs/painel.png)
@@ -28,7 +28,8 @@
   Não dá para pular etapas, e uma ordem em reparo não pode mais ser cancelada. Toda mudança gera um evento no histórico com autor e data.
 - **Link de acompanhamento** (`/acompanhar/S9RRWVX874`) com botão de envio por WhatsApp. O cliente vê o progresso e o orçamento, mas não vê dados internos.
 - **Painel** com indicadores (em aberto, aguardando aprovação, prontas, faturamento de 30 dias), filtros por status e busca.
-- **Conta demo** recriada automaticamente a cada 6 h com dados realistas.
+- **Demo individual:** cada clique em "Entrar na conta demo" cria uma assistência descartável com 12 ordens realistas, que só aquele visitante vê e que é apagada em até 6 h.
+- **Privacidade (LGPD):** política publicada, aviso de projeto de demonstração e exclusão imediata da conta com todos os dados.
 
 ## Stack e decisões técnicas
 
@@ -38,7 +39,7 @@
 | Banco | **PostgreSQL 16**, com migrations versionadas embutidas no binário |
 | Front-end | **React 19 + TypeScript + Vite**, React Router |
 | Infra | **Docker** multi-stage (imagem final *distroless*, usuário não-root), **Render** + **Neon** |
-| Qualidade | **GitHub Actions**: `gofmt`, `go vet`, testes com `-race` contra Postgres real, lint, testes (Vitest) e build do front, build da imagem |
+| Qualidade | **GitHub Actions**: `gofmt`, `go vet`, testes com `-race` contra Postgres real, lint e testes (Vitest) do front, **testes ponta a ponta com Playwright** (com acessibilidade via axe e verificação de CSP), build da imagem. Dependabot semanal |
 
 Pontos que valem uma conversa:
 
@@ -50,28 +51,44 @@ Pontos que valem uma conversa:
 - **Auditoria de valores:** toda mudança de valor de uma OS vira um evento no histórico interno (valor anterior, novo e autor), e uma OS entregue ou cancelada não aceita mais alterações.
 - **Poucas dependências:** a API usa só a biblioteca padrão do Go mais o driver do Postgres.
 - **Um único deploy:** o build do React vai para dentro do binário Go via `go:embed`. Sem CORS e sem dois serviços para manter.
-- **Operação:** logs estruturados em JSON (`slog`), `/healthz` que testa o banco, *graceful shutdown* e retentativa de conexão para o banco serverless acordar.
+- **Paginação por cursor** `(created_at, id)` com índice próprio: a primeira página lê 51 linhas em 0,4 ms mesmo com 5 mil ordens, e as páginas não se embaralham quando entram ordens novas.
+- **Operação:** logs estruturados em JSON (`slog`), `/healthz` que testa o banco, *graceful shutdown*, retentativa de conexão para o banco serverless acordar, compressão gzip e [runbook](docs/06-operacao.md) com backup e restauração testados.
+
+### Números medidos
+
+Teste de carga com **5 mil ordens** numa empresa e 10 requisições simultâneas (`go run ./cmd/loadtest`; local, 2 CPUs; ver [relatório](docs/sprints/sprint-2.md)):
+
+| Cenário | p50 | p95 |
+|---|---|---|
+| Painel (1ª página) | 9 ms | 21 ms |
+| Busca por cliente | 41 ms | 64 ms |
+| Indicadores | 20 ms | 37 ms |
+| Link público | 6 ms | 16 ms |
+
+Lighthouse: **99 a 100** em desempenho, **100** em acessibilidade e **100** em boas práticas nas telas públicas.
 
 ## Documentação de engenharia
 
-A pasta [`docs/`](docs/README.md) reúne visão e escopo, requisitos com critérios de aceite, arquitetura e decisões (ADRs), estratégia de testes com matriz de rastreabilidade, defeitos conhecidos e o backlog até a v1.0.
+A pasta [`docs/`](docs/README.md) reúne visão e escopo, requisitos com critérios de aceite, arquitetura e decisões (ADRs), estratégia de testes com matriz de rastreabilidade, defeitos e riscos, backlog, runbook de operação e o relatório de cada sprint.
 
 ## Estrutura
 
 ```
 backend/
-  cmd/api/             main: config, migrations, seed, servidor HTTP
+  cmd/api/             main: config, migrations, limpeza das demos, servidor HTTP
+  cmd/loadtest/        teste de carga (só stdlib)
   internal/domain/     entidades, máquina de estados, erros de domínio
   internal/store/      todo o SQL (multi-tenant por org_id)
   internal/httpapi/    rotas, middlewares, handlers + testes de integração
   internal/auth/       JWT HS256 e hash PBKDF2
   internal/database/   conexão e migrations (migrations/*.sql)
-  internal/seed/       conta demo
+  internal/seed/       demos descartáveis por visitante
   web/                 front compilado embutido via go:embed
 frontend/src/
-  pages/               Login/Cadastro, Painel, Nova OS, Detalhe, Acompanhar
+  pages/               Login/Cadastro, Painel, Nova OS, Detalhe, Acompanhar, Conta, Privacidade
   components/          AppShell, Timeline, componentes de UI
   api.ts               cliente HTTP tipado
+frontend/e2e/          testes ponta a ponta (Playwright + axe)
 ```
 
 ## API
@@ -80,8 +97,10 @@ frontend/src/
 |---|---|---|
 | `POST` | `/api/auth/register` | Cria empresa + usuário dono e devolve o token |
 | `POST` | `/api/auth/login` | Login |
+| `POST` | `/api/demo` | Cria uma assistência demo só para quem pediu e devolve o token |
 | `GET` | `/api/me` | Usuário logado |
-| `GET` | `/api/orders?status=&q=&open=true` | Lista e filtra ordens |
+| `DELETE` | `/api/account` | Exclui a empresa e todos os dados (pede senha e o nome da empresa) |
+| `GET` | `/api/orders?status=&q=&open=true&limit=&cursor=` | Lista e filtra ordens, paginada: `{"items": [...], "next_cursor": "..."}` |
 | `POST` | `/api/orders` | Abre ordem (cliente existente ou novo) |
 | `GET` | `/api/orders/{id}` | Detalhe com histórico |
 | `PATCH` | `/api/orders/{id}` | Diagnóstico e valor (`409` se a OS já foi finalizada; mudança de valor fica no histórico) |
@@ -99,7 +118,7 @@ Com Docker (igual à produção):
 
 ```bash
 docker compose up --build
-# http://localhost:8080 → "Entrar na conta demo" (demo@osonline.dev / demo1234)
+# http://localhost:8080 → "Entrar na conta demo"
 ```
 
 Em modo desenvolvimento (hot reload no front):
@@ -110,14 +129,17 @@ make dev-api   # API na porta 8080
 make dev-web   # Vite na 5173, com proxy de /api para a 8080
 make test      # testes unitários + integração do backend
 cd frontend && npm test   # testes do front
+make e2e       # testes ponta a ponta (com o sistema rodando na 8080)
 ```
 
 ## Deploy (Render + Neon, gratuito)
 
 1. Crie um banco em [neon.tech](https://neon.tech) e copie a *connection string*, que termina em `?sslmode=require`.
 2. No [Render](https://render.com), escolha **New → Blueprint** e aponte para este repositório. O `render.yaml` já configura o serviço Docker, o health check e gera o `JWT_SECRET`.
-3. Cole a string do Neon em `DATABASE_URL` e faça o deploy. As migrations e a conta demo rodam sozinhas na subida.
+3. Cole a string do Neon em `DATABASE_URL` e faça o deploy. As migrations rodam sozinhas na subida.
 4. Confira no log do Render se o campo `ip` mostra o seu IP público. O `render.yaml` define `TRUSTED_PROXY_HOPS=2` (Cloudflare + proxy do Render); ver o [ADR-09](docs/03-arquitetura.md#adr-09-ip-do-cliente-atrás-de-proxies).
+
+Variáveis de ambiente, backup e o que fazer quando algo dá errado: [docs/06-operacao.md](docs/06-operacao.md).
 
 ## Próximos passos
 
