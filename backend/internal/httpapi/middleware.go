@@ -47,14 +47,14 @@ func (s *statusRecorder) WriteHeader(code int) {
 	s.ResponseWriter.WriteHeader(code)
 }
 
-func logRequests(next http.Handler) http.Handler {
+func logRequests(clientIP func(*http.Request) string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rec, r)
 		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/healthz" {
 			slog.Info("http", "metodo", r.Method, "rota", r.URL.Path, "status", rec.status,
-				"duracao_ms", time.Since(start).Milliseconds())
+				"duracao_ms", time.Since(start).Milliseconds(), "ip", clientIP(r))
 		}
 	})
 }
@@ -71,12 +71,20 @@ func recoverPanics(next http.Handler) http.Handler {
 	})
 }
 
+const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; " +
+	"img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; " +
+	"base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		// O painel não carrega nada de fora: tudo vem da própria origem (DEF-08).
+		h.Set("Content-Security-Policy", contentSecurityPolicy)
+		// Navegadores ignoram HSTS recebido por HTTP; em produção o Render serve só HTTPS.
+		h.Set("Strict-Transport-Security", "max-age=15552000")
 		next.ServeHTTP(w, r)
 	})
 }
@@ -88,6 +96,7 @@ type rateLimiter struct {
 	buckets map[string]*bucket
 	rate    float64 // tokens por segundo
 	burst   float64
+	keyOf   func(*http.Request) string
 }
 
 type bucket struct {
@@ -95,8 +104,8 @@ type bucket struct {
 	last   time.Time
 }
 
-func newRateLimiter(perMinute, burst int) *rateLimiter {
-	rl := &rateLimiter{buckets: map[string]*bucket{}, rate: float64(perMinute) / 60, burst: float64(burst)}
+func newRateLimiter(perMinute, burst int, keyOf func(*http.Request) string) *rateLimiter {
+	rl := &rateLimiter{buckets: map[string]*bucket{}, rate: float64(perMinute) / 60, burst: float64(burst), keyOf: keyOf}
 	go func() {
 		for range time.Tick(10 * time.Minute) {
 			rl.mu.Lock()
@@ -131,7 +140,7 @@ func (rl *rateLimiter) allow(key string) bool {
 
 func (rl *rateLimiter) wrap(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !rl.allow(clientIP(r)) {
+		if !rl.allow(rl.keyOf(r)) {
 			w.Header().Set("Retry-After", "60")
 			writeError(w, http.StatusTooManyRequests, "rate_limited", "Muitas tentativas. Aguarde um minuto.")
 			return
@@ -140,15 +149,31 @@ func (rl *rateLimiter) wrap(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// clientIP usa o primeiro IP de X-Forwarded-For, que o proxy do Render preenche.
-func clientIP(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		ip, _, _ := strings.Cut(xff, ",")
-		return strings.TrimSpace(ip)
+// clientIPResolver devolve a função que descobre o IP de quem fez a requisição.
+//
+// O X-Forwarded-For é uma lista "cliente, proxy1, proxy2": cada proxy ACRESCENTA no final
+// o IP de quem se conectou a ele. Os primeiros itens são escritos por quem fez a
+// requisição e, portanto, podem ser falsificados. Só o item que o nosso proxy confiável
+// acrescentou é confiável: o hops-ésimo de trás para frente (DEF-01).
+func clientIPResolver(hops int) func(*http.Request) string {
+	return func(r *http.Request) string {
+		if hops > 0 {
+			var parts []string
+			for _, h := range r.Header.Values("X-Forwarded-For") {
+				for _, p := range strings.Split(h, ",") {
+					if p = strings.TrimSpace(p); p != "" {
+						parts = append(parts, p)
+					}
+				}
+			}
+			if len(parts) >= hops {
+				return parts[len(parts)-hops]
+			}
+		}
+		host, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil {
+			return r.RemoteAddr
+		}
+		return host
 	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
 }

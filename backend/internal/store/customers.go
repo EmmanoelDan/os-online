@@ -19,8 +19,15 @@ func (in *CustomerInput) Validate(v *domain.ValidationError, prefix string) {
 	in.Phone = strings.TrimSpace(in.Phone)
 	in.Email = strings.TrimSpace(in.Email)
 	domain.Required(v, prefix+"name", in.Name, 120)
-	if len(in.Phone) > 30 {
-		v.Add(prefix+"phone", "muito longo")
+	// Telefone é opcional. Aceita máscara comum e guarda só os dígitos (DEF-07):
+	// DDD + número = 10 ou 11 dígitos, com DDI 55 = 12 ou 13.
+	if in.Phone != "" {
+		digits := onlyDigits(in.Phone)
+		if strings.Trim(in.Phone, "0123456789 ()+-.") != "" || len(digits) < 10 || len(digits) > 13 {
+			v.Add(prefix+"phone", "telefone inválido: use DDD + número, ex. (85) 99999-0000")
+		} else {
+			in.Phone = digits
+		}
 	}
 	if in.Email != "" && (!strings.Contains(in.Email, "@") || len(in.Email) > 200) {
 		v.Add(prefix+"email", "e-mail inválido")
@@ -30,8 +37,8 @@ func (in *CustomerInput) Validate(v *domain.ValidationError, prefix string) {
 func (s *Store) ListCustomers(ctx context.Context, orgID, query string) ([]domain.Customer, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, name, phone, email, created_at FROM customers
-		 WHERE org_id = $1 AND ($2 = '' OR name ILIKE '%' || $2 || '%' OR phone ILIKE '%' || $2 || '%')
-		 ORDER BY lower(name) LIMIT 50`, orgID, strings.TrimSpace(query))
+		 WHERE org_id = $1 AND ($2 = '' OR name ILIKE $3 OR ($4 <> '' AND phone LIKE '%' || $4 || '%'))
+		 ORDER BY lower(name) LIMIT 50`, orgID, strings.TrimSpace(query), likePattern(query), onlyDigits(query))
 	if err != nil {
 		return nil, err
 	}

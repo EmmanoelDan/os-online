@@ -78,3 +78,15 @@ func TestNextReturnsCopy(t *testing.T) {
 		t.Error("Next() não pode expor o slice interno")
 	}
 }
+
+func TestFormatBRL(t *testing.T) {
+	cases := map[int64]string{
+		0: "R$ 0,00", 5: "R$ 0,05", 72050: "R$ 720,50", 150000: "R$ 1.500,00",
+		123456789: "R$ 1.234.567,89", -1999: "-R$ 19,99",
+	}
+	for in, want := range cases {
+		if got := FormatBRL(in); got != want {
+			t.Errorf("FormatBRL(%d) = %q, want %q", in, got, want)
+		}
+	}
+}

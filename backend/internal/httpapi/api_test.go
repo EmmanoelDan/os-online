@@ -48,7 +48,9 @@ func TestMain(m *testing.M) {
 	if err := database.Migrate(ctx, db); err != nil {
 		panic(err)
 	}
-	api := httpapi.New(store.New(db), auth.NewIssuer(strings.Repeat("t", 32), time.Hour), 1000)
+	// TrustedProxyHops=1 simula o Render: o último IP do X-Forwarded-For é o do proxy.
+	api := httpapi.New(store.New(db), auth.NewIssuer(strings.Repeat("t", 32), time.Hour),
+		httpapi.Options{PasswordIterations: 1000, TrustedProxyHops: 1})
 	static := fstest.MapFS{"index.html": {Data: []byte("<html>spa</html>")}}
 	srv = httptest.NewServer(api.Handler(static))
 	code := m.Run()
@@ -123,10 +125,12 @@ type order struct {
 	PriceCents   int64    `json:"price_cents"`
 	Diagnosis    string   `json:"diagnosis"`
 	Customer     struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
+		ID    string `json:"id"`
+		Name  string `json:"name"`
+		Phone string `json:"phone"`
 	} `json:"customer"`
 	Events []struct {
+		Kind       string `json:"kind"`
 		Status     string `json:"status"`
 		Note       string `json:"note"`
 		AuthorName string `json:"author_name"`
@@ -189,8 +193,9 @@ func TestFullOrderLifecycle(t *testing.T) {
 			t.Fatalf("status %s não aplicado", s)
 		}
 	}
-	if len(o.NextStatuses) != 0 || len(o.Events) != 6 {
-		t.Fatalf("ordem entregue deveria ser final com 6 eventos: %+v", o)
+	// 6 mudanças de status + 1 mudança de valor (PATCH de R$ 500 para R$ 650, RN06).
+	if len(o.NextStatuses) != 0 || len(o.Events) != 7 {
+		t.Fatalf("ordem entregue deveria ser final com 7 eventos: %+v", o)
 	}
 
 	var st struct {
@@ -372,5 +377,146 @@ func TestHealthAndSPAFallback(t *testing.T) {
 	b.ReadFrom(res.Body)
 	if res.StatusCode != 200 || !strings.Contains(b.String(), "spa") {
 		t.Fatalf("rota do React deveria cair no index.html: %d %q", res.StatusCode, b.String())
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Sprint 1: testes de regressão. Cada um reproduz um defeito de docs/04-qualidade.md.
+// ---------------------------------------------------------------------------
+
+// DEF-01: o IP do cliente vem do que o proxy confiável acrescentou (último item do
+// X-Forwarded-For), não do que o próprio cliente escreveu no header.
+func TestRateLimitCannotBeSpoofedWithForwardedFor(t *testing.T) {
+	c := newClient(t)
+	got429 := false
+	for i := range 15 {
+		// O atacante troca o primeiro IP a cada tentativa; o proxy sempre acrescenta o real.
+		c.ip = fmt.Sprintf("6.6.6.%d, 172.31.255.9", i)
+		if c.do("POST", "/api/auth/login", map[string]string{"email": "x@y.z", "password": "12345678"}, nil) == 429 {
+			got429 = true
+			break
+		}
+	}
+	if !got429 {
+		t.Fatal("trocar o X-Forwarded-For não pode zerar o rate limit")
+	}
+}
+
+// DEF-03: ordem entregue ou cancelada não aceita mais mudança de valor ou diagnóstico.
+func TestFinalizedOrderIsReadOnly(t *testing.T) {
+	c := registerOrg(t, "Loja Finalizada")
+	o := newOrder(c)
+	c.expect(200, "POST", "/api/orders/"+o.ID+"/status", map[string]string{"status": "cancelado"}, nil)
+
+	var e struct {
+		Error struct{ Code string } `json:"error"`
+	}
+	c.expect(409, "PATCH", "/api/orders/"+o.ID, map[string]any{"price_cents": 1}, &e)
+	if e.Error.Code != "order_finalized" {
+		t.Fatalf("código de erro inesperado: %q", e.Error.Code)
+	}
+	c.expect(409, "PATCH", "/api/orders/"+o.ID, map[string]any{"diagnosis": "x"}, nil)
+
+	var after order
+	c.expect(200, "GET", "/api/orders/"+o.ID, nil, &after)
+	if after.PriceCents != 50000 {
+		t.Fatalf("valor de ordem finalizada mudou para %d", after.PriceCents)
+	}
+}
+
+// DEF-04: toda mudança de valor fica no histórico interno, e não vaza no link público.
+func TestPriceChangeIsAudited(t *testing.T) {
+	c := registerOrg(t, "Loja Auditoria")
+	o := newOrder(c) // R$ 500,00
+	c.expect(200, "POST", "/api/orders/"+o.ID+"/status", map[string]string{"status": "em_analise"}, nil)
+	c.expect(200, "POST", "/api/orders/"+o.ID+"/status", map[string]string{"status": "em_reparo"}, &o)
+	before := len(o.Events)
+
+	c.expect(200, "PATCH", "/api/orders/"+o.ID, map[string]any{"price_cents": 72050}, &o)
+	if len(o.Events) != before+1 {
+		t.Fatalf("esperava 1 evento novo, veio %d", len(o.Events)-before)
+	}
+	last := o.Events[len(o.Events)-1]
+	if last.Kind != "price_change" || !strings.Contains(last.Note, "R$ 500,00") || !strings.Contains(last.Note, "R$ 720,50") {
+		t.Fatalf("evento de valor inesperado: %+v", last)
+	}
+	if last.AuthorName != "Dono" {
+		t.Fatalf("evento de valor sem autor: %+v", last)
+	}
+
+	// Mesmo valor, ou só diagnóstico: nada novo no histórico.
+	c.expect(200, "PATCH", "/api/orders/"+o.ID, map[string]any{"price_cents": 72050, "diagnosis": "ok"}, &o)
+	if len(o.Events) != before+1 {
+		t.Fatal("salvar sem mudar o valor não pode gerar evento")
+	}
+
+	var pub struct {
+		Events []struct {
+			Kind string `json:"kind"`
+		} `json:"events"`
+	}
+	newClient(t).expect(200, "GET", "/api/public/orders/"+o.TrackingCode, nil, &pub)
+	for _, e := range pub.Events {
+		if e.Kind != "status" {
+			t.Fatal("mudança de valor não deve aparecer no link público")
+		}
+	}
+}
+
+// DEF-06: % e _ digitados na busca são texto, não curinga.
+func TestSearchTreatsWildcardsLiterally(t *testing.T) {
+	c := registerOrg(t, "Loja Busca")
+	newOrder(c)
+	for _, q := range []string{"%25", "_", "%25%25"} {
+		var list []order
+		c.expect(200, "GET", "/api/orders?q="+q, nil, &list)
+		if len(list) != 0 {
+			t.Fatalf("busca %q devolveu %d ordens; curinga não pode casar tudo", q, len(list))
+		}
+	}
+	var list []order
+	c.expect(200, "GET", "/api/orders?q=iphone", nil, &list)
+	if len(list) != 1 {
+		t.Fatal("busca normal parou de funcionar")
+	}
+}
+
+// DEF-07: telefone precisa ter de 10 a 13 dígitos e é guardado só com os dígitos.
+func TestPhoneIsValidatedAndNormalized(t *testing.T) {
+	c := registerOrg(t, "Loja Telefone")
+	body := func(phone string) map[string]any {
+		return map[string]any{
+			"customer": map[string]string{"name": "Ana", "phone": phone},
+			"device":   "Moto G", "reported_issue": "Não liga",
+		}
+	}
+	for _, bad := range []string{"abc", "123", "(85) 9999", "+55 85 99999-0000 ramal 2"} {
+		c.expect(422, "POST", "/api/orders", body(bad), nil)
+	}
+	var o order
+	c.expect(201, "POST", "/api/orders", body("(85) 99812-3344"), &o)
+	if o.Customer.Phone != "85998123344" {
+		t.Fatalf("telefone deveria ser guardado só com dígitos, veio %q", o.Customer.Phone)
+	}
+	c.expect(201, "POST", "/api/orders", body(""), nil) // telefone continua opcional
+}
+
+// DEF-08: cabeçalhos de segurança em todas as respostas.
+func TestSecurityHeaders(t *testing.T) {
+	for _, path := range []string{"/", "/healthz", "/api/me"} {
+		res, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		csp := res.Header.Get("Content-Security-Policy")
+		for _, want := range []string{"default-src 'self'", "frame-ancestors 'none'", "object-src 'none'"} {
+			if !strings.Contains(csp, want) {
+				t.Errorf("%s: CSP sem %q (veio %q)", path, want, csp)
+			}
+		}
+		if !strings.HasPrefix(res.Header.Get("Strict-Transport-Security"), "max-age=") {
+			t.Errorf("%s: sem HSTS", path)
+		}
 	}
 }

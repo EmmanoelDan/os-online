@@ -185,7 +185,8 @@ func (a *API) updateOrder(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	o, err := a.store.UpdateOrder(r.Context(), claimsFrom(r).OrgID, r.PathValue("id"), in)
+	c := claimsFrom(r)
+	o, err := a.store.UpdateOrder(r.Context(), c.OrgID, r.PathValue("id"), c.UserID, in)
 	if err != nil {
 		fail(w, r, err)
 		return

@@ -41,6 +41,8 @@ func fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusConflict, "conflict", "Este e-mail já está cadastrado.")
 	case errors.Is(err, domain.ErrInvalidTransition):
 		writeError(w, http.StatusConflict, "invalid_transition", "Essa mudança de status não é permitida a partir do status atual.")
+	case errors.Is(err, domain.ErrOrderFinalized):
+		writeError(w, http.StatusConflict, "order_finalized", "Esta ordem já foi finalizada e não pode mais ser alterada.")
 	case errors.Is(err, domain.ErrUnauthorized):
 		writeError(w, http.StatusUnauthorized, "unauthorized", "E-mail ou senha incorretos.")
 	default:

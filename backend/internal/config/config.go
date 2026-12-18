@@ -16,6 +16,7 @@ type Config struct {
 	SeedDemo          bool
 	DemoResetInterval time.Duration
 	PasswordIter      int
+	TrustedProxyHops  int
 }
 
 func Load() (Config, error) {
@@ -27,6 +28,7 @@ func Load() (Config, error) {
 		SeedDemo:          getBool("SEED_DEMO", false),
 		DemoResetInterval: getDuration("DEMO_RESET_INTERVAL", 6*time.Hour),
 		PasswordIter:      getInt("PASSWORD_ITERATIONS", 210_000),
+		TrustedProxyHops:  getInt("TRUSTED_PROXY_HOPS", 0),
 	}
 	if cfg.DatabaseURL == "" {
 		return cfg, errors.New("DATABASE_URL é obrigatória")

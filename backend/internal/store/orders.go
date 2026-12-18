@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 
 	"osonline/internal/domain"
@@ -133,10 +134,10 @@ func (s *Store) ListOrders(ctx context.Context, orgID string, f OrderFilter) ([]
 		 WHERE so.org_id = $1
 		   AND ($2 = '' OR so.status = $2)
 		   AND (NOT $3 OR so.status NOT IN ('entregue', 'cancelado'))
-		   AND ($4 = '' OR so.device ILIKE '%' || $4 || '%' OR c.name ILIKE '%' || $4 || '%'
-		        OR so.number::text = $4 OR so.tracking_code = upper($4))
+		   AND ($4 = '' OR so.device ILIKE $5 OR c.name ILIKE $5
+		        OR so.number::text = ltrim($4, '#0') OR so.tracking_code = upper($4))
 		 ORDER BY so.created_at DESC LIMIT 200`,
-		orgID, string(f.Status), f.Open, strings.TrimSpace(f.Query))
+		orgID, string(f.Status), f.Open, strings.TrimSpace(f.Query), likePattern(f.Query))
 	if err != nil {
 		return nil, err
 	}
@@ -162,15 +163,18 @@ func (s *Store) GetOrder(ctx context.Context, orgID, id string) (domain.Order, e
 	if err != nil {
 		return o, err
 	}
-	o.Events, err = s.events(ctx, o.ID, true)
+	o.Events, err = s.events(ctx, o.ID, false)
 	return o, err
 }
 
-func (s *Store) events(ctx context.Context, orderID string, withAuthor bool) ([]domain.Event, error) {
+// events devolve o histórico. Para o link público (public=true) só vão as mudanças de
+// status, sem o nome de quem fez (RN07).
+func (s *Store) events(ctx context.Context, orderID string, public bool) ([]domain.Event, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT e.status, e.note, COALESCE(u.name, ''), e.created_at FROM order_events e
+		`SELECT e.kind, e.status, e.note, COALESCE(u.name, ''), e.created_at FROM order_events e
 		 LEFT JOIN users u ON u.id = e.author_id
-		 WHERE e.order_id = $1 ORDER BY e.created_at, e.id`, orderID)
+		 WHERE e.order_id = $1 AND (NOT $2 OR e.kind = 'status')
+		 ORDER BY e.created_at, e.id`, orderID, public)
 	if err != nil {
 		return nil, err
 	}
@@ -178,11 +182,14 @@ func (s *Store) events(ctx context.Context, orderID string, withAuthor bool) ([]
 	out := []domain.Event{}
 	for rows.Next() {
 		var e domain.Event
-		if err := rows.Scan(&e.Status, &e.Note, &e.AuthorName, &e.CreatedAt); err != nil {
+		if err := rows.Scan(&e.Kind, &e.Status, &e.Note, &e.AuthorName, &e.CreatedAt); err != nil {
 			return nil, err
 		}
 		e.StatusLabel = e.Status.Label()
-		if !withAuthor {
+		if e.Kind == domain.EventPriceChange {
+			e.StatusLabel = "Valor alterado"
+		}
+		if public {
 			e.AuthorName = ""
 		}
 		out = append(out, e)
@@ -190,21 +197,42 @@ func (s *Store) events(ctx context.Context, orderID string, withAuthor bool) ([]
 	return out, rows.Err()
 }
 
-func (s *Store) UpdateOrder(ctx context.Context, orgID, id string, in UpdateOrderInput) (domain.Order, error) {
-	res, err := s.db.ExecContext(ctx,
-		`UPDATE service_orders SET
-		   diagnosis = COALESCE($3, diagnosis),
-		   price_cents = COALESCE($4, price_cents),
-		   updated_at = now()
-		 WHERE id = $1 AND org_id = $2`, id, orgID, in.Diagnosis, in.PriceCents)
-	if isInvalidUUID(err) {
-		return domain.Order{}, domain.ErrNotFound
-	}
+// UpdateOrder altera diagnóstico e valor. Ordem finalizada é somente leitura (RN05, DEF-03)
+// e toda mudança de valor vira um evento interno com valor anterior, novo e autor (RN06, DEF-04).
+func (s *Store) UpdateOrder(ctx context.Context, orgID, id, authorID string, in UpdateOrderInput) (domain.Order, error) {
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		var status domain.Status
+		var oldPrice int64
+		err := tx.QueryRowContext(ctx,
+			`SELECT status, price_cents FROM service_orders WHERE id = $1 AND org_id = $2 FOR UPDATE`, id, orgID).
+			Scan(&status, &oldPrice)
+		if errors.Is(err, sql.ErrNoRows) || isInvalidUUID(err) {
+			return domain.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if status.IsFinal() {
+			return domain.ErrOrderFinalized
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE service_orders SET
+			   diagnosis = COALESCE($2, diagnosis),
+			   price_cents = COALESCE($3, price_cents),
+			   updated_at = now()
+			 WHERE id = $1`, id, in.Diagnosis, in.PriceCents); err != nil {
+			return err
+		}
+		if in.PriceCents != nil && *in.PriceCents != oldPrice {
+			note := fmt.Sprintf("De %s para %s", domain.FormatBRL(oldPrice), domain.FormatBRL(*in.PriceCents))
+			_, err = tx.ExecContext(ctx,
+				`INSERT INTO order_events (order_id, kind, status, note, author_id) VALUES ($1, $2, $3, $4, $5)`,
+				id, domain.EventPriceChange, status, note, nullable(authorID))
+		}
+		return err
+	})
 	if err != nil {
 		return domain.Order{}, err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return domain.Order{}, domain.ErrNotFound
 	}
 	return s.GetOrder(ctx, orgID, id)
 }
@@ -292,7 +320,7 @@ func (s *Store) TrackByCode(ctx context.Context, code string) (domain.PublicOrde
 		return p, err
 	}
 	p.StatusLabel = p.Status.Label()
-	p.Events, err = s.events(ctx, id, false)
+	p.Events, err = s.events(ctx, id, true)
 	return p, err
 }
 

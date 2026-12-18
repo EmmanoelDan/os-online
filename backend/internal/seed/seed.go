@@ -80,18 +80,22 @@ func ResetDemo(ctx context.Context, db *sql.DB, s *store.Store, passwordIter int
 	sorted := slices.Clone(orders)
 	slices.SortStableFunc(sorted, func(a, b demoOrder) int { return b.daysAgo - a.daysAgo })
 	for _, d := range sorted {
-		o, err := s.CreateOrder(ctx, user.OrgID, user.ID, store.CreateOrderInput{
+		in := store.CreateOrderInput{
 			Customer:      &store.CustomerInput{Name: d.customer, Phone: d.phone},
 			Device:        d.device,
 			ReportedIssue: d.issue,
 			PriceCents:    d.price,
-		})
+		}
+		if err := in.Validate(); err != nil { // mesma validação e normalização da API
+			return fmt.Errorf("dado de demo inválido (%s): %w", d.customer, err)
+		}
+		o, err := s.CreateOrder(ctx, user.OrgID, user.ID, in)
 		if err != nil {
 			return err
 		}
 		if d.diagnosis != "" {
 			diag := d.diagnosis
-			if _, err := s.UpdateOrder(ctx, user.OrgID, o.ID, store.UpdateOrderInput{Diagnosis: &diag}); err != nil {
+			if _, err := s.UpdateOrder(ctx, user.OrgID, o.ID, user.ID, store.UpdateOrderInput{Diagnosis: &diag}); err != nil {
 				return err
 			}
 		}
