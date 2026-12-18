@@ -1,0 +1,96 @@
+// Package httpapi expõe a API REST e serve o painel React compilado.
+package httpapi
+
+import (
+	"context"
+	"io/fs"
+	"net/http"
+	"strings"
+	"time"
+
+	"osonline/internal/auth"
+	"osonline/internal/store"
+)
+
+type API struct {
+	store        *store.Store
+	tokens       *auth.Issuer
+	passwordIter int
+	authLimiter  *rateLimiter
+	trackLimiter *rateLimiter
+}
+
+func New(s *store.Store, tokens *auth.Issuer, passwordIter int) *API {
+	return &API{
+		store:        s,
+		tokens:       tokens,
+		passwordIter: passwordIter,
+		authLimiter:  newRateLimiter(10, 10),
+		trackLimiter: newRateLimiter(60, 30),
+	}
+}
+
+// Handler monta as rotas usando o roteador da stdlib (Go 1.22+: método e curingas no padrão).
+func (a *API) Handler(static fs.FS) http.Handler {
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("GET /healthz", a.health)
+
+	mux.HandleFunc("POST /api/auth/register", a.authLimiter.wrap(a.register))
+	mux.HandleFunc("POST /api/auth/login", a.authLimiter.wrap(a.login))
+	mux.HandleFunc("GET /api/me", a.requireAuth(a.me))
+
+	mux.HandleFunc("GET /api/customers", a.requireAuth(a.listCustomers))
+	mux.HandleFunc("POST /api/customers", a.requireAuth(a.createCustomer))
+
+	mux.HandleFunc("GET /api/orders", a.requireAuth(a.listOrders))
+	mux.HandleFunc("POST /api/orders", a.requireAuth(a.createOrder))
+	mux.HandleFunc("GET /api/orders/{id}", a.requireAuth(a.getOrder))
+	mux.HandleFunc("PATCH /api/orders/{id}", a.requireAuth(a.updateOrder))
+	mux.HandleFunc("POST /api/orders/{id}/status", a.requireAuth(a.changeStatus))
+	mux.HandleFunc("GET /api/stats", a.requireAuth(a.stats))
+
+	mux.HandleFunc("GET /api/public/orders/{code}", a.trackLimiter.wrap(a.track))
+
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, http.StatusNotFound, "not_found", "Rota não encontrada.")
+	})
+	mux.Handle("/", spaHandler(static))
+
+	return recoverPanics(logRequests(securityHeaders(mux)))
+}
+
+func (a *API) health(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if err := a.store.Ping(ctx); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "degraded", "database": "down"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "database": "up"})
+}
+
+// spaHandler entrega arquivos do build do Vite e devolve index.html para rotas do React Router.
+func spaHandler(static fs.FS) http.Handler {
+	files := http.FileServerFS(static)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, "/")
+		if path != "" {
+			if _, err := fs.Stat(static, path); err == nil {
+				if strings.HasPrefix(path, "assets/") {
+					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				}
+				files.ServeHTTP(w, r)
+				return
+			}
+		}
+		index, err := fs.ReadFile(static, "index.html")
+		if err != nil {
+			http.Error(w, "Front-end não compilado. Rode `npm run build` em /frontend.", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Write(index)
+	})
+}

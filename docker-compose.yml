@@ -1,0 +1,26 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: osonline
+      POSTGRES_PASSWORD: osonline
+      POSTGRES_DB: osonline
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U osonline"]
+      interval: 3s
+      retries: 10
+
+  app:
+    build: .
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgres://osonline:osonline@db:5432/osonline?sslmode=disable
+      JWT_SECRET: dev-secret-only-for-local-docker-compose-123
+      SEED_DEMO: "true"
+    ports: ["8080:8080"]
+
+volumes:
+  pgdata:

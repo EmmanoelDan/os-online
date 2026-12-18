@@ -1,0 +1,17 @@
+# Blueprint do Render: um único serviço web (API Go + painel React embutido).
+# O banco fica no Neon (Postgres serverless gratuito); cole a connection string em DATABASE_URL.
+services:
+  - type: web
+    name: os-online
+    runtime: docker
+    plan: free
+    region: virginia
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL
+        sync: false # definida no painel do Render (string do Neon, com sslmode=require)
+      - key: JWT_SECRET
+        generateValue: true
+      - key: SEED_DEMO
+        value: "true"
