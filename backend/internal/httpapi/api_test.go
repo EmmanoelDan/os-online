@@ -5,10 +5,12 @@ package httpapi_test
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,6 +22,7 @@ import (
 
 	"osonline/internal/auth"
 	"osonline/internal/database"
+	"osonline/internal/domain"
 	"osonline/internal/httpapi"
 	"osonline/internal/seed"
 	"osonline/internal/store"
@@ -50,7 +53,8 @@ func TestMain(m *testing.M) {
 	}
 	// TrustedProxyHops=1 simula o Render: o último IP do X-Forwarded-For é o do proxy.
 	api := httpapi.New(store.New(db), auth.NewIssuer(strings.Repeat("t", 32), time.Hour),
-		httpapi.Options{PasswordIterations: 1000, TrustedProxyHops: 1})
+		httpapi.Options{PasswordIterations: 1000, TrustedProxyHops: 1,
+			CreateDemo: func(ctx context.Context) (domain.User, error) { return seed.CreateDemo(ctx, db, store.New(db)) }})
 	static := fstest.MapFS{"index.html": {Data: []byte("<html>spa</html>")}}
 	srv = httptest.NewServer(api.Handler(static))
 	code := m.Run()
@@ -135,6 +139,11 @@ type order struct {
 		Note       string `json:"note"`
 		AuthorName string `json:"author_name"`
 	} `json:"events"`
+}
+
+type orderPage struct {
+	Items      []order `json:"items"`
+	NextCursor string  `json:"next_cursor"`
 }
 
 var emailSeq struct {
@@ -238,10 +247,10 @@ func TestTenantIsolation(t *testing.T) {
 	b.expect(404, "PATCH", "/api/orders/"+oa.ID, map[string]any{"price_cents": 1}, nil)
 	b.expect(404, "POST", "/api/orders/"+oa.ID+"/status", map[string]string{"status": "em_analise"}, nil)
 
-	var list []order
+	var list orderPage
 	b.expect(200, "GET", "/api/orders", nil, &list)
-	if len(list) != 0 {
-		t.Fatalf("loja B enxergou %d ordens da loja A", len(list))
+	if len(list.Items) != 0 {
+		t.Fatalf("loja B enxergou %d ordens da loja A", len(list.Items))
 	}
 
 	// Usar cliente de outra empresa ao abrir ordem também é barrado.
@@ -340,27 +349,91 @@ func TestLoginRateLimit(t *testing.T) {
 	}
 }
 
-func TestDemoSeedIsRepeatable(t *testing.T) {
+// R01: cada visitante ganha a própria assistência demo; ninguém vê o que o outro escreveu.
+func TestDemoIsPrivatePerVisitor(t *testing.T) {
+	newDemo := func() *client {
+		c := newClient(t)
+		var res authResp
+		c.expect(201, "POST", "/api/demo", nil, &res)
+		c.token = res.Token
+		return c
+	}
+	a, b := newDemo(), newDemo()
+
+	var la, lb orderPage
+	a.expect(200, "GET", "/api/orders?limit=100", nil, &la)
+	b.expect(200, "GET", "/api/orders?limit=100", nil, &lb)
+	if len(la.Items) != 12 || len(lb.Items) != 12 {
+		t.Fatalf("cada demo deveria ter 12 ordens: %d e %d", len(la.Items), len(lb.Items))
+	}
+	// O que A faz não aparece para B.
+	a.expect(201, "POST", "/api/orders", map[string]any{
+		"customer": map[string]string{"name": "Texto ofensivo"}, "device": "X", "reported_issue": "Y",
+	}, nil)
+	b.expect(200, "GET", "/api/orders?limit=100&q=ofensivo", nil, &lb)
+	if len(lb.Items) != 0 {
+		t.Fatal("demo de um visitante vazou para outro")
+	}
+	b.expect(404, "GET", "/api/orders/"+la.Items[0].ID, nil, nil)
+
+	var me struct {
+		Email  string `json:"email"`
+		IsDemo bool   `json:"is_demo"`
+	}
+	a.expect(200, "GET", "/api/me", nil, &me)
+	if !me.IsDemo || !strings.HasSuffix(me.Email, ".invalid") {
+		t.Fatalf("usuário demo inesperado: %+v", me)
+	}
+	// Não existe senha que entre numa conta demo.
+	for _, pw := range []string{"", "!", "demo1234", "!demo"} {
+		newClient(t).expect(401, "POST", "/api/auth/login", map[string]string{"email": me.Email, "password": pw}, nil)
+	}
+}
+
+func TestDemoCleanupRemovesOldAndCapsActive(t *testing.T) {
 	ctx := context.Background()
 	st := store.New(db)
-	for range 2 {
-		if err := seed.ResetDemo(ctx, db, st, 1000); err != nil {
+	if _, err := db.Exec(`DELETE FROM organizations WHERE is_demo`); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		if _, err := seed.CreateDemo(ctx, db, st); err != nil {
 			t.Fatal(err)
 		}
 	}
-	c := newClient(t)
-	var res authResp
-	c.expect(200, "POST", "/api/auth/login", map[string]string{"email": seed.DemoEmail, "password": seed.DemoPassword}, &res)
-	c.token = res.Token
-	var list []order
-	c.expect(200, "GET", "/api/orders", nil, &list)
-	if len(list) != 12 {
-		t.Fatalf("demo deveria ter 12 ordens, tem %d", len(list))
+	// Uma demo "antiga": criada há 7 horas.
+	if _, err := db.Exec(`UPDATE organizations SET created_at = now() - interval '7 hours'
+		WHERE id = (SELECT id FROM organizations WHERE is_demo ORDER BY created_at LIMIT 1)`); err != nil {
+		t.Fatal(err)
 	}
-	var orgs int
-	db.QueryRow(`SELECT count(*) FROM organizations WHERE is_demo`).Scan(&orgs)
-	if orgs != 1 {
-		t.Fatalf("reset deveria deixar 1 org demo, há %d", orgs)
+	removed, err := seed.CleanupDemos(ctx, db, 6*time.Hour, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var left, real int
+	db.QueryRow(`SELECT count(*) FROM organizations WHERE is_demo`).Scan(&left)
+	db.QueryRow(`SELECT count(*) FROM organizations WHERE NOT is_demo`).Scan(&real)
+	// 1 removida por idade + 1 pelo limite de 2 ativas.
+	if removed != 2 || left != 2 {
+		t.Fatalf("removidas %d, restaram %d; esperava 2 e 2", removed, left)
+	}
+	if real == 0 {
+		t.Fatal("a limpeza não pode tocar em contas reais")
+	}
+}
+
+func TestDemoDisabledReturns404(t *testing.T) {
+	api := httpapi.New(store.New(db), auth.NewIssuer(strings.Repeat("t", 32), time.Hour),
+		httpapi.Options{PasswordIterations: 1000})
+	s := httptest.NewServer(api.Handler(fstest.MapFS{}))
+	defer s.Close()
+	res, err := http.Post(s.URL+"/api/demo", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 404 {
+		t.Fatalf("sem demo configurada deveria ser 404, veio %d", res.StatusCode)
 	}
 }
 
@@ -468,15 +541,15 @@ func TestSearchTreatsWildcardsLiterally(t *testing.T) {
 	c := registerOrg(t, "Loja Busca")
 	newOrder(c)
 	for _, q := range []string{"%25", "_", "%25%25"} {
-		var list []order
+		var list orderPage
 		c.expect(200, "GET", "/api/orders?q="+q, nil, &list)
-		if len(list) != 0 {
-			t.Fatalf("busca %q devolveu %d ordens; curinga não pode casar tudo", q, len(list))
+		if len(list.Items) != 0 {
+			t.Fatalf("busca %q devolveu %d ordens; curinga não pode casar tudo", q, len(list.Items))
 		}
 	}
-	var list []order
+	var list orderPage
 	c.expect(200, "GET", "/api/orders?q=iphone", nil, &list)
-	if len(list) != 1 {
+	if len(list.Items) != 1 {
 		t.Fatal("busca normal parou de funcionar")
 	}
 }
@@ -518,5 +591,138 @@ func TestSecurityHeaders(t *testing.T) {
 		if !strings.HasPrefix(res.Header.Get("Strict-Transport-Security"), "max-age=") {
 			t.Errorf("%s: sem HSTS", path)
 		}
+	}
+}
+
+// DEF-05: a lista é paginada por cursor, sem repetir nem pular ordens entre páginas.
+func TestOrdersPagination(t *testing.T) {
+	c := registerOrg(t, "Loja Paginação")
+	const total = 7
+	created := map[string]bool{}
+	for range total {
+		created[newOrder(c).ID] = true
+	}
+
+	seen := map[string]bool{}
+	sizes := []int{}
+	path := "/api/orders?limit=3"
+	for pages := 0; ; pages++ {
+		if pages > 5 {
+			t.Fatal("paginação não terminou")
+		}
+		var page orderPage
+		c.expect(200, "GET", path, nil, &page)
+		sizes = append(sizes, len(page.Items))
+		for _, o := range page.Items {
+			if seen[o.ID] {
+				t.Fatalf("ordem %d repetida entre páginas", o.Number)
+			}
+			seen[o.ID] = true
+		}
+		if page.NextCursor == "" {
+			break
+		}
+		path = "/api/orders?limit=3&cursor=" + page.NextCursor
+	}
+	if fmt.Sprint(sizes) != "[3 3 1]" || len(seen) != total {
+		t.Fatalf("páginas %v, %d ordens vistas; esperava [3 3 1] e %d", sizes, len(seen), total)
+	}
+
+	// Filtros continuam valendo dentro da paginação.
+	var filtered orderPage
+	c.expect(200, "GET", "/api/orders?limit=3&status=entregue", nil, &filtered)
+	if len(filtered.Items) != 0 || filtered.NextCursor != "" {
+		t.Fatal("filtro por status ignorado na paginação")
+	}
+
+	// Entradas inválidas.
+	c.expect(422, "GET", "/api/orders?cursor=lixo", nil, nil)
+	c.expect(422, "GET", "/api/orders?limit=0", nil, nil)
+	c.expect(422, "GET", "/api/orders?limit=101", nil, nil)
+
+	// O cursor de uma empresa não serve para enxergar dados de outra.
+	var first orderPage
+	c.expect(200, "GET", "/api/orders?limit=1", nil, &first)
+	other := registerOrg(t, "Loja Outra Paginação")
+	var leaked orderPage
+	other.expect(200, "GET", "/api/orders?cursor="+first.NextCursor, nil, &leaked)
+	if len(leaked.Items) != 0 {
+		t.Fatal("cursor vazou ordens de outra empresa")
+	}
+}
+
+// RNF08 (LGPD): o dono exclui a conta e todos os dados somem na hora, inclusive o link público.
+func TestDeleteAccountRemovesAllData(t *testing.T) {
+	c := newClient(t)
+	var res authResp
+	c.expect(201, "POST", "/api/auth/register", map[string]string{
+		"org_name": "Loja Que Sai", "name": "Dono", "email": "sai@loja.dev", "password": "senha-forte-1",
+	}, &res)
+	c.token = res.Token
+	o := newOrder(c)
+
+	c.expect(401, "DELETE", "/api/account", map[string]string{"password": "errada-123", "confirm_org_name": "Loja Que Sai"}, nil)
+	c.expect(422, "DELETE", "/api/account", map[string]string{"password": "senha-forte-1", "confirm_org_name": "Outra"}, nil)
+	newClient(t).expect(401, "DELETE", "/api/account", map[string]string{"password": "senha-forte-1", "confirm_org_name": "Loja Que Sai"}, nil)
+
+	c.expect(204, "DELETE", "/api/account", map[string]string{"password": "senha-forte-1", "confirm_org_name": "Loja Que Sai"}, nil)
+
+	c.expect(401, "GET", "/api/me", nil, nil)
+	newClient(t).expect(404, "GET", "/api/public/orders/"+o.TrackingCode, nil, nil)
+	newClient(t).expect(401, "POST", "/api/auth/login", map[string]string{"email": "sai@loja.dev", "password": "senha-forte-1"}, nil)
+	var left int
+	db.QueryRow(`SELECT (SELECT count(*) FROM organizations WHERE id = $1) + (SELECT count(*) FROM customers WHERE org_id = $1)
+		+ (SELECT count(*) FROM service_orders WHERE org_id = $1)`, res.User.OrgID).Scan(&left)
+	if left != 0 {
+		t.Fatalf("sobraram %d registros da empresa excluída", left)
+	}
+	// O e-mail fica livre para um cadastro novo.
+	newClient(t).expect(201, "POST", "/api/auth/register", map[string]string{
+		"org_name": "Loja Voltou", "name": "Dono", "email": "sai@loja.dev", "password": "senha-forte-1",
+	}, nil)
+}
+
+// Visitante da demo pode apagar a própria demo sem senha (ela não tem senha).
+func TestDemoCanBeDeletedWithoutPassword(t *testing.T) {
+	c := newClient(t)
+	var res authResp
+	c.expect(201, "POST", "/api/demo", nil, &res)
+	c.token = res.Token
+	c.expect(204, "DELETE", "/api/account", map[string]string{"confirm_org_name": res.User.OrgName}, nil)
+	c.expect(401, "GET", "/api/me", nil, nil)
+}
+
+// RNF09: respostas de texto saem comprimidas para quem aceita gzip (achado do Lighthouse).
+func TestGzipCompression(t *testing.T) {
+	get := func(path string, gz bool) *http.Response {
+		req, _ := http.NewRequest("GET", srv.URL+path, nil)
+		if gz {
+			req.Header.Set("Accept-Encoding", "gzip")
+		}
+		res, err := http.DefaultTransport.RoundTrip(req) // RoundTrip não descomprime sozinho
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	for _, path := range []string{"/", "/healthz", "/api/nao-existe"} {
+		res := get(path, true)
+		if res.Header.Get("Content-Encoding") != "gzip" || !strings.Contains(res.Header.Get("Vary"), "Accept-Encoding") {
+			t.Fatalf("%s: esperava gzip, headers %v", path, res.Header)
+		}
+		zr, err := gzip.NewReader(res.Body)
+		if err != nil {
+			t.Fatalf("%s: corpo não é gzip: %v", path, err)
+		}
+		body, _ := io.ReadAll(zr)
+		res.Body.Close()
+		if len(body) == 0 {
+			t.Fatalf("%s: corpo vazio depois de descomprimir", path)
+		}
+	}
+	res := get("/healthz", false)
+	res.Body.Close()
+	if res.Header.Get("Content-Encoding") != "" {
+		t.Fatal("sem Accept-Encoding não pode comprimir")
 	}
 }

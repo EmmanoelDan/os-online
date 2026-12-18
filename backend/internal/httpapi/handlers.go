@@ -3,6 +3,7 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -91,6 +92,20 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	a.issue(w, http.StatusOK, u)
 }
 
+// demo cria uma assistência descartável para quem pediu e já devolve a sessão (R01).
+func (a *API) demo(w http.ResponseWriter, r *http.Request) {
+	if a.createDemo == nil {
+		writeError(w, http.StatusNotFound, "not_found", "Demonstração desativada.")
+		return
+	}
+	u, err := a.createDemo(r.Context())
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	a.issue(w, http.StatusCreated, u)
+}
+
 func (a *API) me(w http.ResponseWriter, r *http.Request) {
 	c := claimsFrom(r)
 	u, err := a.store.UserByID(r.Context(), c.OrgID, c.UserID)
@@ -104,6 +119,48 @@ func (a *API) me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, u)
+}
+
+// deleteAccount exclui a empresa e todos os dados dela (LGPD, RNF08). Pede o nome da
+// empresa digitado e, fora da demo, a senha, para não acontecer por engano ou com um token roubado.
+func (a *API) deleteAccount(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Password       string `json:"password"`
+		ConfirmOrgName string `json:"confirm_org_name"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	c := claimsFrom(r)
+	u, err := a.store.UserByID(r.Context(), c.OrgID, c.UserID)
+	if errors.Is(err, domain.ErrNotFound) {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "Sessão expirada. Faça login de novo.")
+		return
+	}
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	if !u.IsDemo {
+		hash, err := a.store.PasswordHash(r.Context(), c.OrgID, c.UserID)
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+		if !auth.CheckPassword(hash, in.Password) {
+			writeError(w, http.StatusUnauthorized, "wrong_password", "Senha incorreta.")
+			return
+		}
+	}
+	if strings.TrimSpace(in.ConfirmOrgName) != u.OrgName {
+		fail(w, r, &domain.ValidationError{Fields: map[string]string{"confirm_org_name": "digite o nome da assistência exatamente como aparece"}})
+		return
+	}
+	if err := a.store.DeleteOrganization(r.Context(), c.OrgID); err != nil {
+		fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (a *API) listCustomers(w http.ResponseWriter, r *http.Request) {
@@ -136,17 +193,31 @@ func (a *API) createCustomer(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) listOrders(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	f := store.OrderFilter{Status: domain.Status(q.Get("status")), Query: q.Get("q"), Open: q.Get("open") == "true"}
+	f := store.OrderFilter{
+		Status: domain.Status(q.Get("status")), Query: q.Get("q"), Open: q.Get("open") == "true",
+		Limit: store.DefaultPageSize, Cursor: q.Get("cursor"),
+	}
 	if f.Status != "" && !f.Status.Valid() {
 		fail(w, r, &domain.ValidationError{Fields: map[string]string{"status": "status desconhecido"}})
 		return
 	}
-	list, err := a.store.ListOrders(r.Context(), claimsFrom(r).OrgID, f)
+	if l := q.Get("limit"); l != "" {
+		n, err := strconv.Atoi(l)
+		if err != nil || n < 1 || n > store.MaxPageSize {
+			fail(w, r, &domain.ValidationError{Fields: map[string]string{"limit": "use de 1 a 100"}})
+			return
+		}
+		f.Limit = n
+	}
+	items, next, err := a.store.ListOrders(r.Context(), claimsFrom(r).OrgID, f)
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, list)
+	writeJSON(w, http.StatusOK, struct {
+		Items      []domain.Order `json:"items"`
+		NextCursor string         `json:"next_cursor"`
+	}{items, next})
 }
 
 func (a *API) createOrder(w http.ResponseWriter, r *http.Request) {

@@ -3,7 +3,7 @@
   --surface: #ffffff;
   --ink: #14211f;
   --ink-2: #4a5856;
-  --ink-3: #7c8886;
+  --ink-3: #5f6b69; /* 5:1 ou mais sobre todos os fundos claros (WCAG AA) */
   --line: #e3e1d8;
   --primary: #0f3d3a;
   --primary-2: #175450;
@@ -58,7 +58,7 @@ button:disabled { cursor: not-allowed; opacity: 0.6; }
 .btn-ghost:hover { border-color: var(--ink-3); }
 .btn-danger-ghost { background: transparent; color: var(--danger); border-color: color-mix(in srgb, var(--danger) 30%, transparent); }
 .btn-danger-ghost:hover:not(:disabled) { background: #fef3f2; }
-.btn-wa { background: #1f9e55; color: #fff; }
+.btn-wa { background: #16803f; color: #fff; }
 .btn-link { background: none; border: 0; color: var(--primary-2); padding: 0; text-decoration: underline; text-underline-offset: 3px; }
 .btn-row { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.75rem; }
 
@@ -187,6 +187,7 @@ table.orders { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
 .row-link::after { content: ''; position: absolute; inset: 0; }
 .orders .num { text-align: right; font-feature-settings: 'tnum'; white-space: nowrap; }
 .orders .device { font-weight: 500; }
+.list-footer { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 0.8rem 1.1rem; border-top: 1px solid var(--line); font-size: 0.85rem; }
 .empty { padding: 3rem 1rem; text-align: center; color: var(--ink-3); display: grid; gap: 1rem; justify-items: center; }
 
 .form-card { max-width: 720px; padding: 1.75rem; }
@@ -225,7 +226,8 @@ table.orders { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
 .tl-author { color: var(--ink-3); font-size: 0.78rem; }
 
 /* ---------- página pública ---------- */
-.track-page { min-height: 100vh; display: grid; place-items: center; align-content: center; padding: 2rem 1rem; gap: 1rem; }
+.track-page { min-height: 100vh; display: grid; justify-items: center; align-content: start; padding: clamp(1rem, 6vh, 4rem) 1rem 2rem; gap: 1rem; }
+.track-card:has(.spinner) { min-height: 24rem; }
 .track-card { width: 100%; max-width: 520px; padding: 2rem; }
 .track-shop { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--primary-2); font-weight: 700; margin-bottom: 0.5rem; }
 .track-card h1 { font-size: 1.6rem; }
@@ -243,12 +245,32 @@ table.orders { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
 .steps li.now .step-dot { border-color: var(--primary); box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 18%, transparent); }
 .steps li.now { color: var(--ink); font-weight: 700; }
 
+/* ---------- conta, privacidade ---------- */
+.account-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; align-items: start; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.4rem 1rem; margin: 0 0 1rem; }
+.facts dt { color: var(--ink-3); font-size: 0.88rem; }
+.facts dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.danger-card { border-top: 3px solid var(--danger); }
+.danger-card > p { margin-bottom: 1rem; color: var(--ink-2); }
+.btn-danger { background: var(--danger); color: #fff; }
+.btn-danger:hover:not(:disabled) { background: #912018; }
+.notice { background: #fff4e0; border: 1px solid #f3dfb5; color: var(--accent-ink); border-radius: 9px; padding: 0.7rem 0.9rem; margin-bottom: 1rem; }
+.legal { margin-top: 1rem; font-size: 0.82rem; color: var(--ink-3); text-align: center; }
+.legal a, .demo-banner a { color: inherit; }
+.doc-page { max-width: 760px; margin: 0 auto; padding: 2rem 1.25rem 3rem; display: grid; gap: 1.25rem; }
+.doc { padding: 2rem; }
+.doc h1 { margin-bottom: 0.25rem; }
+.doc h2 { margin: 1.75rem 0 0.5rem; }
+.doc p, .doc li { color: var(--ink-2); }
+.doc ul { padding-left: 1.2rem; display: grid; gap: 0.4rem; }
+.doc .notice { margin: 1.25rem 0 0; }
+
 /* ---------- responsivo ---------- */
 @media (max-width: 900px) {
   .auth-page { grid-template-columns: 1fr; }
   .auth-hero { padding: 2rem 1.5rem; gap: 1rem; }
   .hero-points { display: none; }
-  .detail-grid { grid-template-columns: 1fr; }
+  .detail-grid, .account-grid { grid-template-columns: 1fr; }
   .stats { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 600px) {

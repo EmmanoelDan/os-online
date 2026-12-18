@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"osonline/internal/auth"
+	"osonline/internal/domain"
 	"osonline/internal/store"
 )
 
@@ -19,6 +20,8 @@ type Options struct {
 	// N: usa o N-ésimo IP de trás para frente no X-Forwarded-For. No Render são 2
 	// (Cloudflare + proxy do Render); ver render.yaml.
 	TrustedProxyHops int
+	// CreateDemo cria uma assistência demo para quem clicou. nil = demo desligada (404).
+	CreateDemo func(context.Context) (domain.User, error)
 }
 
 type API struct {
@@ -26,7 +29,9 @@ type API struct {
 	tokens       *auth.Issuer
 	passwordIter int
 	clientIP     func(*http.Request) string
+	createDemo   func(context.Context) (domain.User, error)
 	authLimiter  *rateLimiter
+	demoLimiter  *rateLimiter
 	trackLimiter *rateLimiter
 }
 
@@ -37,7 +42,9 @@ func New(s *store.Store, tokens *auth.Issuer, opt Options) *API {
 		tokens:       tokens,
 		passwordIter: opt.PasswordIterations,
 		clientIP:     ip,
+		createDemo:   opt.CreateDemo,
 		authLimiter:  newRateLimiter(10, 10, ip),
+		demoLimiter:  newRateLimiter(3, 5, ip),
 		trackLimiter: newRateLimiter(60, 30, ip),
 	}
 }
@@ -51,6 +58,8 @@ func (a *API) Handler(static fs.FS) http.Handler {
 	mux.HandleFunc("POST /api/auth/register", a.authLimiter.wrap(a.register))
 	mux.HandleFunc("POST /api/auth/login", a.authLimiter.wrap(a.login))
 	mux.HandleFunc("GET /api/me", a.requireAuth(a.me))
+	mux.HandleFunc("POST /api/demo", a.demoLimiter.wrap(a.demo))
+	mux.HandleFunc("DELETE /api/account", a.authLimiter.wrap(a.requireAuth(a.deleteAccount)))
 
 	mux.HandleFunc("GET /api/customers", a.requireAuth(a.listCustomers))
 	mux.HandleFunc("POST /api/customers", a.requireAuth(a.createCustomer))
@@ -69,7 +78,7 @@ func (a *API) Handler(static fs.FS) http.Handler {
 	})
 	mux.Handle("/", spaHandler(static))
 
-	return recoverPanics(logRequests(a.clientIP, securityHeaders(mux)))
+	return recoverPanics(logRequests(a.clientIP, securityHeaders(gzipResponses(mux))))
 }
 
 func (a *API) health(w http.ResponseWriter, r *http.Request) {

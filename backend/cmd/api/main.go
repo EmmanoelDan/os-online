@@ -13,6 +13,7 @@ import (
 	"osonline/internal/auth"
 	"osonline/internal/config"
 	"osonline/internal/database"
+	"osonline/internal/domain"
 	"osonline/internal/httpapi"
 	"osonline/internal/seed"
 	"osonline/internal/store"
@@ -45,35 +46,30 @@ func run() error {
 	}
 	st := store.New(db)
 
-	// `api seed` recria a conta demo e sai; útil localmente e em jobs.
-	if len(os.Args) > 1 && os.Args[1] == "seed" {
-		return seed.ResetDemo(ctx, db, st, cfg.PasswordIter)
+	opts := httpapi.Options{
+		PasswordIterations: cfg.PasswordIter,
+		TrustedProxyHops:   cfg.TrustedProxyHops,
 	}
-
 	if cfg.SeedDemo {
-		if err := seed.ResetDemo(ctx, db, st, cfg.PasswordIter); err != nil {
-			return err
-		}
+		opts.CreateDemo = func(ctx context.Context) (domain.User, error) { return seed.CreateDemo(ctx, db, st) }
+		// Demos expiram em DEMO_TTL; a limpeza roda na subida e a cada 10 minutos.
 		go func() {
-			t := time.NewTicker(cfg.DemoResetInterval)
+			t := time.NewTicker(10 * time.Minute)
 			defer t.Stop()
 			for {
+				if _, err := seed.CleanupDemos(ctx, db, cfg.DemoTTL, cfg.DemoMaxActive); err != nil {
+					slog.Error("limpando demos", "erro", err)
+				}
 				select {
 				case <-ctx.Done():
 					return
 				case <-t.C:
-					if err := seed.ResetDemo(ctx, db, st, cfg.PasswordIter); err != nil {
-						slog.Error("resetando demo", "erro", err)
-					}
 				}
 			}
 		}()
 	}
 
-	api := httpapi.New(st, auth.NewIssuer(cfg.JWTSecret, cfg.TokenTTL), httpapi.Options{
-		PasswordIterations: cfg.PasswordIter,
-		TrustedProxyHops:   cfg.TrustedProxyHops,
-	})
+	api := httpapi.New(st, auth.NewIssuer(cfg.JWTSecret, cfg.TokenTTL), opts)
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           api.Handler(web.Static()),

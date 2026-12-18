@@ -1,6 +1,6 @@
 # 3. Arquitetura
 
-> Versão 0.2 · 17/12/2026 · Os diagramas usam Mermaid, que o GitHub renderiza direto na página.
+> Versão 0.3 · 17/12/2026 · Os diagramas usam Mermaid, que o GitHub renderiza direto na página.
 
 ## 3.1 Contexto
 
@@ -188,3 +188,15 @@ Formato curto: contexto, decisão e consequências.
 - **Contexto:** o rate limit precisa do IP de quem fez a requisição. Atrás de proxy, esse IP chega no `X-Forwarded-For`, uma lista `cliente, proxy1, proxy2` onde **cada proxy acrescenta no final** o IP de quem se conectou a ele. Os primeiros itens são escritos pelo próprio cliente e podem ser falsificados (DEF-01). No Render, a requisição passa pela Cloudflare e depois pelo proxy do Render, então o header chega como `<o que o cliente mandou>, <IP real>, <IP da Cloudflare>`.
 - **Decisão:** a variável `TRUSTED_PROXY_HOPS` diz quantos proxies confiáveis existem; o IP usado é o N-ésimo de trás para frente. O padrão é `0` (ignora o header e usa o IP da conexão), que é seguro para rodar sem proxy; no Render é `2`.
 - **Consequências:** ➕ trocar o header não zera mais o limite (teste `TestRateLimitCannotBeSpoofedWithForwardedFor`). ➖ Se a infraestrutura do Render mudar o número de proxies, o valor fica errado; por isso o IP resolvido vai para o log de cada requisição (campo `ip`). **Ação depois do deploy:** acessar o sistema e conferir se o `ip` do log é o seu IP público.
+
+### ADR-10: Demo descartável por visitante
+- **Contexto:** a conta demo era uma só para todos os visitantes (R01): qualquer um podia escrever algo ofensivo que os próximos veriam, inclusive no link público.
+- **Alternativas:** reset mais frequente (diminui, mas não resolve) ou moderação (inviável).
+- **Decisão:** `POST /api/demo` cria uma assistência nova, marcada `is_demo`, com 12 ordens, só para quem clicou. O usuário demo tem e-mail em `.invalid` e uma senha impossível; o acesso é só pelo token devolvido. Um job a cada 10 min apaga demos com mais de `DEMO_TTL` (6 h) e mantém no máximo `DEMO_MAX_ACTIVE` (200). Por IP, no máximo 5 demos seguidas e 3 por minuto.
+- **Consequências:** ➕ isolamento total entre visitantes, sem moderação; o próprio visitante pode apagar a demo. ➖ Cada clique grava cerca de 100 linhas e leva uns 100 ms localmente (mais no Neon); o limite de demos ativas protege o banco gratuito.
+
+### ADR-11: Paginação por cursor
+- **Contexto:** a lista parava em 200 itens sem aviso (DEF-05).
+- **Decisão:** paginar por cursor `(created_at, id)` em ordem decrescente, com o índice `(org_id, created_at DESC, id DESC)`. O cursor é opaco para o cliente (base64).
+- **Alternativa descartada:** `OFFSET`, que fica mais lento a cada página e repete ou pula itens quando entram ordens novas entre uma página e outra.
+- **Consequências:** ➕ custo constante por página (51 linhas lidas em 0,4 ms com 5 mil ordens). ➖ Não dá para pular direto para a "página 7"; para um painel de trabalho, "carregar mais" é suficiente.

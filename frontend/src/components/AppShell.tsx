@@ -17,14 +17,15 @@ export function AppShell() {
             <NavLink to="/ordens/nova" className="btn btn-accent btn-sm">+ Nova OS</NavLink>
           </nav>
           <div className="topbar-user">
-            <span className="org-name">{user.org_name}</span>
-            <button className="btn-link" onClick={signOut}>Sair</button>
+            <NavLink to="/conta" className="org-name" title="Minha conta">{user.org_name}</NavLink>
+            <button className="btn-link" onClick={() => signOut()}>Sair</button>
           </div>
         </div>
       </header>
       {user.is_demo && (
         <div className="demo-banner">
-          Você está na <strong>conta demo</strong>: fique à vontade para mexer. Os dados são recriados a cada 6 horas.
+          Esta é a <strong>sua demonstração</strong>: só você vê estes dados, e eles são apagados em até 6 horas.{' '}
+          <NavLink to="/conta">Apagar agora</NavLink>
         </div>
       )}
       <main className="container">

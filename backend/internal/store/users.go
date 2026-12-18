@@ -65,3 +65,27 @@ func (s *Store) UserByID(ctx context.Context, orgID, userID string) (domain.User
 	}
 	return u, err
 }
+
+// PasswordHash devolve o hash da senha do usuário (usado para confirmar ações sensíveis).
+func (s *Store) PasswordHash(ctx context.Context, orgID, userID string) (string, error) {
+	var hash string
+	err := s.db.QueryRowContext(ctx,
+		`SELECT password_hash FROM users WHERE id = $1 AND org_id = $2`, userID, orgID).Scan(&hash)
+	if errors.Is(err, sql.ErrNoRows) || isInvalidUUID(err) {
+		return "", domain.ErrNotFound
+	}
+	return hash, err
+}
+
+// DeleteOrganization apaga a empresa e, em cascata, usuários, clientes, ordens e histórico
+// (LGPD, RNF08). Não há "lixeira": a exclusão é definitiva.
+func (s *Store) DeleteOrganization(ctx context.Context, orgID string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM organizations WHERE id = $1`, orgID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}

@@ -9,26 +9,28 @@ import (
 )
 
 type Config struct {
-	Port              string
-	DatabaseURL       string
-	JWTSecret         string
-	TokenTTL          time.Duration
-	SeedDemo          bool
-	DemoResetInterval time.Duration
-	PasswordIter      int
-	TrustedProxyHops  int
+	Port             string
+	DatabaseURL      string
+	JWTSecret        string
+	TokenTTL         time.Duration
+	SeedDemo         bool // habilita POST /api/demo
+	DemoTTL          time.Duration
+	DemoMaxActive    int
+	PasswordIter     int
+	TrustedProxyHops int
 }
 
 func Load() (Config, error) {
 	cfg := Config{
-		Port:              getenv("PORT", "8080"),
-		DatabaseURL:       os.Getenv("DATABASE_URL"),
-		JWTSecret:         os.Getenv("JWT_SECRET"),
-		TokenTTL:          getDuration("TOKEN_TTL", 24*time.Hour),
-		SeedDemo:          getBool("SEED_DEMO", false),
-		DemoResetInterval: getDuration("DEMO_RESET_INTERVAL", 6*time.Hour),
-		PasswordIter:      getInt("PASSWORD_ITERATIONS", 210_000),
-		TrustedProxyHops:  getInt("TRUSTED_PROXY_HOPS", 0),
+		Port:             getenv("PORT", "8080"),
+		DatabaseURL:      os.Getenv("DATABASE_URL"),
+		JWTSecret:        os.Getenv("JWT_SECRET"),
+		TokenTTL:         getDuration("TOKEN_TTL", 24*time.Hour),
+		SeedDemo:         getBool("SEED_DEMO", false),
+		DemoTTL:          getDuration("DEMO_TTL", 6*time.Hour),
+		DemoMaxActive:    getInt("DEMO_MAX_ACTIVE", 200),
+		PasswordIter:     getInt("PASSWORD_ITERATIONS", 210_000),
+		TrustedProxyHops: getInt("TRUSTED_PROXY_HOPS", 0),
 	}
 	if cfg.DatabaseURL == "" {
 		return cfg, errors.New("DATABASE_URL é obrigatória")
