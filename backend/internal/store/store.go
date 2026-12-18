@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"errors"
+	"strings"
 
 	"github.com/lib/pq"
 )
@@ -39,6 +40,20 @@ func isUniqueViolation(err error) bool {
 func isInvalidUUID(err error) bool {
 	var pqErr *pq.Error
 	return errors.As(err, &pqErr) && pqErr.Code == "22P02"
+}
+
+// likePattern monta "%texto%" escapando \, % e _ para que sejam buscados literalmente (DEF-06).
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+func likePattern(q string) string { return "%" + likeEscaper.Replace(strings.TrimSpace(q)) + "%" }
+
+func onlyDigits(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return r
+		}
+		return -1
+	}, s)
 }
 
 // Sem 0/O/1/I/L para o cliente não errar ao digitar o código.

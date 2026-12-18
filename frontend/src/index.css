@@ -216,6 +216,8 @@ table.orders { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
 .tl-current.tl-pronto .tl-dot { background: var(--ok); }
 .tl-current.tl-cancelado .tl-dot { background: var(--danger); }
 .tl-current.tl-aguardando_aprovacao .tl-dot { background: var(--accent); }
+.tl-price .tl-dot { border-radius: 2px; background: transparent; border: 2px solid var(--warn); width: 10px; height: 10px; margin: 6px 4px 0; }
+.tl-price .tl-head strong { color: var(--warn) !important; font-weight: 600; }
 .tl-head { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
 .tl-head time { color: var(--ink-3); font-size: 0.82rem; font-feature-settings: 'tnum'; }
 .tl-item:not(.tl-current) .tl-head strong { color: var(--ink-2); font-weight: 600; }

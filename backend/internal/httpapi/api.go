@@ -12,21 +12,33 @@ import (
 	"osonline/internal/store"
 )
 
+type Options struct {
+	PasswordIterations int
+	// TrustedProxyHops é quantos proxies confiáveis ficam na frente da aplicação.
+	// 0 (padrão): ignora X-Forwarded-For e usa o IP da conexão.
+	// N: usa o N-ésimo IP de trás para frente no X-Forwarded-For. No Render são 2
+	// (Cloudflare + proxy do Render); ver render.yaml.
+	TrustedProxyHops int
+}
+
 type API struct {
 	store        *store.Store
 	tokens       *auth.Issuer
 	passwordIter int
+	clientIP     func(*http.Request) string
 	authLimiter  *rateLimiter
 	trackLimiter *rateLimiter
 }
 
-func New(s *store.Store, tokens *auth.Issuer, passwordIter int) *API {
+func New(s *store.Store, tokens *auth.Issuer, opt Options) *API {
+	ip := clientIPResolver(opt.TrustedProxyHops)
 	return &API{
 		store:        s,
 		tokens:       tokens,
-		passwordIter: passwordIter,
-		authLimiter:  newRateLimiter(10, 10),
-		trackLimiter: newRateLimiter(60, 30),
+		passwordIter: opt.PasswordIterations,
+		clientIP:     ip,
+		authLimiter:  newRateLimiter(10, 10, ip),
+		trackLimiter: newRateLimiter(60, 30, ip),
 	}
 }
 
@@ -57,7 +69,7 @@ func (a *API) Handler(static fs.FS) http.Handler {
 	})
 	mux.Handle("/", spaHandler(static))
 
-	return recoverPanics(logRequests(securityHeaders(mux)))
+	return recoverPanics(logRequests(a.clientIP, securityHeaders(mux)))
 }
 
 func (a *API) health(w http.ResponseWriter, r *http.Request) {

@@ -3,10 +3,12 @@ import { fmtDateTime } from '../format'
 
 export function Timeline({ events, showAuthor = false }: { events: OrderEvent[]; showAuthor?: boolean }) {
   const ordered = [...events].reverse()
+  // O status atual é a mudança de status mais recente; mudanças de valor não contam.
+  const current = ordered.findIndex((e) => e.kind !== 'price_change')
   return (
     <ol className="timeline">
       {ordered.map((e, i) => (
-        <li key={i} className={`tl-item tl-${e.status} ${i === 0 ? 'tl-current' : ''}`}>
+        <li key={i} className={`tl-item ${e.kind === 'price_change' ? 'tl-price' : `tl-${e.status}`} ${i === current ? 'tl-current' : ''}`}>
           <span className="tl-dot" aria-hidden="true" />
           <div>
             <div className="tl-head">

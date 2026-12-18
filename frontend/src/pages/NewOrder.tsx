@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, ApiError, type Customer } from '../api'
 import { Alert, Field, TextArea } from '../components/ui'
-import { parseMoney } from '../format'
+import { formatPhone, parseMoney } from '../format'
 
 export function NewOrder() {
   const navigate = useNavigate()
@@ -32,7 +32,7 @@ export function NewOrder() {
     ev.preventDefault()
     const cents = parseMoney(price)
     if (Number.isNaN(cents)) {
-      setFields({ price_cents: 'valor inválido' })
+      setFields({ price_cents: 'Valor inválido. Use o formato 1.500,00' })
       return
     }
     setBusy(true)
@@ -74,7 +74,7 @@ export function NewOrder() {
             <div className="picked">
               <div>
                 <strong>{picked.name}</strong>
-                <span className="muted">{picked.phone || 'sem telefone'}</span>
+                <span className="muted">{picked.phone ? formatPhone(picked.phone) : 'sem telefone'}</span>
               </div>
               <button type="button" className="btn-link" onClick={() => { setPicked(null); setCustomerName('') }}>Trocar</button>
             </div>
@@ -89,7 +89,7 @@ export function NewOrder() {
                     {visibleSuggestions.map((c) => (
                       <li key={c.id}>
                         <button type="button" onClick={() => { setPicked(c); setSuggestions([]) }}>
-                          {c.name} <span className="muted">{c.phone}</span>
+                          {c.name} <span className="muted">{formatPhone(c.phone)}</span>
                         </button>
                       </li>
                     ))}

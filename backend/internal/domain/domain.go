@@ -3,6 +3,8 @@ package domain
 
 import (
 	"errors"
+	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -11,8 +13,30 @@ var (
 	ErrNotFound          = errors.New("não encontrado")
 	ErrConflict          = errors.New("conflito")
 	ErrInvalidTransition = errors.New("transição de status inválida")
+	ErrOrderFinalized    = errors.New("ordem finalizada não pode ser alterada")
 	ErrUnauthorized      = errors.New("credenciais inválidas")
 )
+
+// FormatBRL formata centavos como "R$ 1.234,56".
+func FormatBRL(cents int64) string {
+	neg := cents < 0
+	if neg {
+		cents = -cents
+	}
+	reais := strconv.FormatInt(cents/100, 10)
+	var b strings.Builder
+	for i, r := range reais {
+		if i > 0 && (len(reais)-i)%3 == 0 {
+			b.WriteByte('.')
+		}
+		b.WriteRune(r)
+	}
+	s := fmt.Sprintf("R$ %s,%02d", b.String(), cents%100)
+	if neg {
+		s = "-" + s
+	}
+	return s
+}
 
 // ValidationError carrega mensagens por campo para o cliente exibir no formulário.
 type ValidationError struct {
@@ -84,7 +108,15 @@ type Order struct {
 	Events        []Event   `json:"events,omitempty"`
 }
 
+type EventKind string
+
+const (
+	EventStatus      EventKind = "status"       // mudança de status: aparece no link público
+	EventPriceChange EventKind = "price_change" // mudança de valor: só no histórico interno
+)
+
 type Event struct {
+	Kind        EventKind `json:"kind"`
 	Status      Status    `json:"status"`
 	StatusLabel string    `json:"status_label"`
 	Note        string    `json:"note"`

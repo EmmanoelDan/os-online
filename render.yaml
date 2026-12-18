@@ -15,3 +15,8 @@ services:
         generateValue: true
       - key: SEED_DEMO
         value: "true"
+      - key: TRUSTED_PROXY_HOPS
+        # No Render a requisição passa por Cloudflare e depois pelo proxy do Render:
+        # X-Forwarded-For chega como "<o que o cliente mandou>, <IP real>, <IP da Cloudflare>".
+        # O IP real é o 2º de trás para frente. Confira no log ("ip") depois do deploy.
+        value: "2"

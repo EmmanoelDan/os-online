@@ -70,7 +70,10 @@ func run() error {
 		}()
 	}
 
-	api := httpapi.New(st, auth.NewIssuer(cfg.JWTSecret, cfg.TokenTTL), cfg.PasswordIter)
+	api := httpapi.New(st, auth.NewIssuer(cfg.JWTSecret, cfg.TokenTTL), httpapi.Options{
+		PasswordIterations: cfg.PasswordIter,
+		TrustedProxyHops:   cfg.TrustedProxyHops,
+	})
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           api.Handler(web.Static()),
