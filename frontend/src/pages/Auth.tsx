@@ -4,8 +4,6 @@ import { api, ApiError } from '../api'
 import { useAuth } from '../auth'
 import { Alert, Field, Logo } from '../components/ui'
 
-const DEMO = { email: 'demo@osonline.dev', password: 'demo1234' }
-
 function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="auth-page">
@@ -19,13 +17,16 @@ function AuthLayout({ children }: { children: React.ReactNode }) {
         </ul>
         <p className="hero-stack">Go · PostgreSQL · React · TypeScript · Docker</p>
       </section>
-      <section className="auth-panel">{children}</section>
+      <section className="auth-panel">
+        {children}
+        <p className="legal">Projeto de portfólio · <Link to="/privacidade">Privacidade</Link></p>
+      </section>
     </div>
   )
 }
 
 export function Login() {
-  const { user, signIn } = useAuth()
+  const { user, notice, signIn } = useAuth()
   const navigate = useNavigate()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -34,11 +35,11 @@ export function Login() {
 
   if (user) return <Navigate to="/painel" replace />
 
-  async function go(e: string, p: string, kind: 'form' | 'demo') {
+  async function go(kind: 'form' | 'demo') {
     setBusy(kind)
     setError('')
     try {
-      signIn(await api.login(e, p))
+      signIn(kind === 'demo' ? await api.demo() : await api.login(email, password))
       navigate('/painel')
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Erro inesperado.')
@@ -49,16 +50,17 @@ export function Login() {
 
   function submit(ev: FormEvent) {
     ev.preventDefault()
-    go(email, password, 'form')
+    go('form')
   }
 
   return (
     <AuthLayout>
       <div className="card auth-card">
+        <Alert tone="info">{notice}</Alert>
         <h2>Experimente agora</h2>
-        <p className="muted">Uma assistência fictícia com ordens em todas as etapas.</p>
-        <button className="btn btn-accent btn-block" onClick={() => go(DEMO.email, DEMO.password, 'demo')} disabled={!!busy}>
-          {busy === 'demo' ? 'Entrando…' : 'Entrar na conta demo'}
+        <p className="muted">Uma assistência fictícia só sua, com ordens em todas as etapas. Sem cadastro.</p>
+        <button className="btn btn-accent btn-block" onClick={() => go('demo')} disabled={!!busy}>
+          {busy === 'demo' ? 'Preparando sua demo…' : 'Entrar na conta demo'}
         </button>
 
         <div className="divider"><span>ou com sua conta</span></div>
@@ -111,6 +113,10 @@ export function Register() {
       <div className="card auth-card">
         <h2>Cadastre sua assistência</h2>
         <p className="muted">Leva menos de um minuto.</p>
+        <div className="notice small">
+          Este é um <strong>projeto de portfólio</strong>: não cadastre dados reais de clientes.
+          Veja a <Link to="/privacidade">política de privacidade</Link>.
+        </div>
         <form onSubmit={submit} noValidate>
           <Alert>{error}</Alert>
           <Field label="Nome da assistência" value={form.org_name} onChange={set('org_name')} error={fields.org_name} />

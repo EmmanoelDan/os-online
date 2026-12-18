@@ -1,0 +1,7 @@
+# Páginas de clientes e do painel não devem aparecer em buscadores.
+User-agent: *
+Disallow: /acompanhar/
+Disallow: /painel
+Disallow: /ordens/
+Disallow: /conta
+Disallow: /api/

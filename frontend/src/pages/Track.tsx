@@ -77,7 +77,7 @@ export function Track() {
           </>
         )}
       </div>
-      <p className="track-footer">Acompanhamento por <a href="/">OS Online</a></p>
+      <p className="track-footer">Acompanhamento por <a href="/">OS Online</a> · <a href="/privacidade">Privacidade</a></p>
     </div>
   )
 }

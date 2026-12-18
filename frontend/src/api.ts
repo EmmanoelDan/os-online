@@ -83,6 +83,11 @@ export interface Stats {
   revenue_last_30d_cents: number
 }
 
+export interface OrderPage {
+  items: Order[]
+  next_cursor: string
+}
+
 export interface AuthResponse {
   token: string
   user: User
@@ -144,14 +149,18 @@ export const api = {
     request<AuthResponse>('POST', '/api/auth/register', b),
   login: (email: string, password: string) =>
     request<AuthResponse>('POST', '/api/auth/login', { email, password }),
+  demo: () => request<AuthResponse>('POST', '/api/demo'),
   me: () => request<User>('GET', '/api/me'),
+  deleteAccount: (password: string, confirm_org_name: string) =>
+    request<null>('DELETE', '/api/account', { password, confirm_org_name }),
   stats: () => request<Stats>('GET', '/api/stats'),
-  orders: (params: { status?: string; q?: string; open?: boolean }) => {
+  orders: (params: { status?: string; q?: string; open?: boolean; cursor?: string }) => {
     const qs = new URLSearchParams()
     if (params.status) qs.set('status', params.status)
     if (params.q) qs.set('q', params.q)
     if (params.open) qs.set('open', 'true')
-    return request<Order[]>('GET', `/api/orders?${qs}`)
+    if (params.cursor) qs.set('cursor', params.cursor)
+    return request<OrderPage>('GET', `/api/orders?${qs}`)
   },
   order: (id: string) => request<Order>('GET', `/api/orders/${id}`),
   createOrder: (b: {

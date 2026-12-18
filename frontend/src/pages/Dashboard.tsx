@@ -9,6 +9,8 @@ export function Dashboard() {
   const status = (params.get('status') ?? '') as Status | ''
   const [q, setQ] = useState(params.get('q') ?? '')
   const [orders, setOrders] = useState<Order[] | null>(null)
+  const [cursor, setCursor] = useState('')
+  const [loadingMore, setLoadingMore] = useState(false)
   const [stats, setStats] = useState<Stats | null>(null)
   const [error, setError] = useState('')
 
@@ -17,14 +19,29 @@ export function Dashboard() {
   }, [])
 
   // Busca com debounce para não disparar uma requisição por tecla.
+  const open = !status && params.get('todas') !== '1'
+
   useEffect(() => {
     const t = setTimeout(() => {
-      api.orders({ status, q, open: !status && params.get('todas') !== '1' })
-        .then((o) => { setOrders(o); setError('') })
+      api.orders({ status, q, open })
+        .then((p) => { setOrders(p.items); setCursor(p.next_cursor); setError('') })
         .catch((e) => setError(e instanceof ApiError ? e.message : 'Erro ao carregar ordens.'))
     }, q ? 250 : 0)
     return () => clearTimeout(t)
-  }, [status, q, params])
+  }, [status, q, open])
+
+  async function loadMore() {
+    setLoadingMore(true)
+    try {
+      const p = await api.orders({ status, q, open, cursor })
+      setOrders((prev) => [...(prev ?? []), ...p.items])
+      setCursor(p.next_cursor)
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'Erro ao carregar mais ordens.')
+    } finally {
+      setLoadingMore(false)
+    }
+  }
 
   function setFilter(next: Record<string, string>) {
     const p = new URLSearchParams()
@@ -98,6 +115,16 @@ export function Dashboard() {
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+        {orders && orders.length > 0 && (
+          <div className="list-footer">
+            <span className="muted">{orders.length} {orders.length === 1 ? 'ordem' : 'ordens'}{cursor ? ' até agora' : ''}</span>
+            {cursor && (
+              <button className="btn btn-ghost btn-sm" onClick={loadMore} disabled={loadingMore}>
+                {loadingMore ? 'Carregando…' : 'Carregar mais'}
+              </button>
+            )}
           </div>
         )}
       </section>
