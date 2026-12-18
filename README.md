@@ -51,6 +51,10 @@ Pontos que valem uma conversa:
 - **Um único deploy:** o build do React vai para dentro do binário Go via `go:embed`. Sem CORS e sem dois serviços para manter.
 - **Operação:** logs estruturados em JSON (`slog`), `/healthz` que testa o banco, *graceful shutdown* e retentativa de conexão para o banco serverless acordar.
 
+## Documentação de engenharia
+
+A pasta [`docs/`](docs/README.md) reúne visão e escopo, requisitos com critérios de aceite, arquitetura e decisões (ADRs), estratégia de testes com matriz de rastreabilidade, defeitos conhecidos e o backlog até a v1.0.
+
 ## Estrutura
 
 ```
