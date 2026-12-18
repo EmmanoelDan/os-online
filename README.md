@@ -38,7 +38,7 @@
 | Banco | **PostgreSQL 16**, com migrations versionadas embutidas no binário |
 | Front-end | **React 19 + TypeScript + Vite**, React Router |
 | Infra | **Docker** multi-stage (imagem final *distroless*, usuário não-root), **Render** + **Neon** |
-| Qualidade | **GitHub Actions**: `gofmt`, `go vet`, testes com `-race` contra Postgres real, lint e build do front, build da imagem |
+| Qualidade | **GitHub Actions**: `gofmt`, `go vet`, testes com `-race` contra Postgres real, lint, testes (Vitest) e build do front, build da imagem |
 
 Pontos que valem uma conversa:
 
@@ -46,7 +46,8 @@ Pontos que valem uma conversa:
 - **Numeração sequencial por empresa sem condição de corrida.** `UPDATE organizations SET next_order_number = next_order_number + 1 ... RETURNING` trava a linha da empresa dentro da transação. O teste dispara 15 criações concorrentes e confere que a sequência sai 1..15, sem repetição nem buraco.
 - **Mudança de status com `SELECT ... FOR UPDATE`**, para duas pessoas não moverem a mesma ordem por caminhos incompatíveis ao mesmo tempo.
 - **Máquina de estados isolada no pacote `domain`**, sem banco nem HTTP, com teste que garante que qualquer status alcança um estado final.
-- **Segurança:** senhas com PBKDF2-SHA256 (210 mil iterações, salt por usuário, custo guardado no hash) e JWT HS256 com header fixo, o que bloqueia o ataque `alg: none`. Também há comparação em tempo constante, rate limit por IP no login e no link público, login com tempo de resposta igual para e-mail existente e inexistente, limite de tamanho do body e `DisallowUnknownFields`.
+- **Segurança:** senhas com PBKDF2-SHA256 (210 mil iterações, salt por usuário, custo guardado no hash) e JWT HS256 com header fixo, o que bloqueia o ataque `alg: none`. Também há comparação em tempo constante e rate limit por IP no login e no link público, com o IP real resolvido atrás da Cloudflare e do proxy do Render sem aceitar `X-Forwarded-For` falsificado. Completam a lista: login com tempo de resposta igual para e-mail existente e inexistente, Content-Security-Policy e HSTS, limite de tamanho do body e `DisallowUnknownFields`.
+- **Auditoria de valores:** toda mudança de valor de uma OS vira um evento no histórico interno (valor anterior, novo e autor), e uma OS entregue ou cancelada não aceita mais alterações.
 - **Poucas dependências:** a API usa só a biblioteca padrão do Go mais o driver do Postgres.
 - **Um único deploy:** o build do React vai para dentro do binário Go via `go:embed`. Sem CORS e sem dois serviços para manter.
 - **Operação:** logs estruturados em JSON (`slog`), `/healthz` que testa o banco, *graceful shutdown* e retentativa de conexão para o banco serverless acordar.
@@ -83,7 +84,7 @@ frontend/src/
 | `GET` | `/api/orders?status=&q=&open=true` | Lista e filtra ordens |
 | `POST` | `/api/orders` | Abre ordem (cliente existente ou novo) |
 | `GET` | `/api/orders/{id}` | Detalhe com histórico |
-| `PATCH` | `/api/orders/{id}` | Diagnóstico e valor |
+| `PATCH` | `/api/orders/{id}` | Diagnóstico e valor (`409` se a OS já foi finalizada; mudança de valor fica no histórico) |
 | `POST` | `/api/orders/{id}/status` | Muda status (`409` se a transição não for permitida) |
 | `GET` | `/api/stats` | Indicadores do painel |
 | `GET` / `POST` | `/api/customers` | Busca e cria clientes |
@@ -107,7 +108,8 @@ Em modo desenvolvimento (hot reload no front):
 make db        # Postgres no Docker
 make dev-api   # API na porta 8080
 make dev-web   # Vite na 5173, com proxy de /api para a 8080
-make test      # testes unitários + integração
+make test      # testes unitários + integração do backend
+cd frontend && npm test   # testes do front
 ```
 
 ## Deploy (Render + Neon, gratuito)
@@ -115,6 +117,7 @@ make test      # testes unitários + integração
 1. Crie um banco em [neon.tech](https://neon.tech) e copie a *connection string*, que termina em `?sslmode=require`.
 2. No [Render](https://render.com), escolha **New → Blueprint** e aponte para este repositório. O `render.yaml` já configura o serviço Docker, o health check e gera o `JWT_SECRET`.
 3. Cole a string do Neon em `DATABASE_URL` e faça o deploy. As migrations e a conta demo rodam sozinhas na subida.
+4. Confira no log do Render se o campo `ip` mostra o seu IP público. O `render.yaml` define `TRUSTED_PROXY_HOPS=2` (Cloudflare + proxy do Render); ver o [ADR-09](docs/03-arquitetura.md#adr-09-ip-do-cliente-atrás-de-proxies).
 
 ## Próximos passos
 

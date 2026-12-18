@@ -1,6 +1,6 @@
 # 3. Arquitetura
 
-> Versão 0.1 · 17/12/2026 · Os diagramas usam Mermaid, que o GitHub renderiza direto na página.
+> Versão 0.2 · 17/12/2026 · Os diagramas usam Mermaid, que o GitHub renderiza direto na página.
 
 ## 3.1 Contexto
 
@@ -183,3 +183,8 @@ Formato curto: contexto, decisão e consequências.
 
 ### ADR-08: Render + Neon no plano gratuito
 - **Consequências:** ➕ custo zero e HTTPS automático. ➖ Hibernação após 15 minutos (primeiro acesso em cerca de 30 s); limites de armazenamento e de histórico de backup do plano gratuito (ver RNF11).
+
+### ADR-09: IP do cliente atrás de proxies
+- **Contexto:** o rate limit precisa do IP de quem fez a requisição. Atrás de proxy, esse IP chega no `X-Forwarded-For`, uma lista `cliente, proxy1, proxy2` onde **cada proxy acrescenta no final** o IP de quem se conectou a ele. Os primeiros itens são escritos pelo próprio cliente e podem ser falsificados (DEF-01). No Render, a requisição passa pela Cloudflare e depois pelo proxy do Render, então o header chega como `<o que o cliente mandou>, <IP real>, <IP da Cloudflare>`.
+- **Decisão:** a variável `TRUSTED_PROXY_HOPS` diz quantos proxies confiáveis existem; o IP usado é o N-ésimo de trás para frente. O padrão é `0` (ignora o header e usa o IP da conexão), que é seguro para rodar sem proxy; no Render é `2`.
+- **Consequências:** ➕ trocar o header não zera mais o limite (teste `TestRateLimitCannotBeSpoofedWithForwardedFor`). ➖ Se a infraestrutura do Render mudar o número de proxies, o valor fica errado; por isso o IP resolvido vai para o log de cada requisição (campo `ip`). **Ação depois do deploy:** acessar o sistema e conferir se o `ip` do log é o seu IP público.

@@ -1,16 +1,16 @@
 # 5. Backlog e plano até a v1.0
 
-> Versão 0.1 · 17/12/2026
+> Versão 0.2 · 17/12/2026 · Sprint 1 concluída
 
 ## 5.1 Critério para divulgar (v1.0)
 
 O projeto só vai para o currículo e para o LinkedIn quando **todos** os itens abaixo estiverem feitos:
 
-- [ ] Defeitos 🔴 corrigidos, cada um com teste de regressão: DEF-01, DEF-02
-- [ ] Regras de negócio garantidas na API: DEF-03, DEF-04
-- [ ] Cabeçalhos de segurança: DEF-08
+- [x] Defeitos 🔴 corrigidos, cada um com teste de regressão: DEF-01, DEF-02
+- [x] Regras de negócio garantidas na API: DEF-03, DEF-04
+- [x] Cabeçalhos de segurança: DEF-08
 - [ ] Teste ponta a ponta do fluxo principal rodando no CI (RNF13)
-- [ ] Testes do front para as funções de dinheiro (Vitest)
+- [x] Testes do front para as funções de dinheiro (Vitest)
 - [ ] Aviso de projeto de demonstração e política de privacidade mínima (RNF08, R03)
 - [ ] Risco da demo compartilhada tratado (R01)
 - [ ] Medição de desempenho registrada (RNF09) e auditoria Lighthouse ≥ 90 em acessibilidade (RNF15)
@@ -20,16 +20,16 @@ O projeto só vai para o currículo e para o LinkedIn quando **todos** os itens 
 
 Estimativa em pontos relativos (1 = poucas horas, 5 = alguns dias).
 
-### Sprint 1: corrigir o que existe (obrigatório)
+### Sprint 1: corrigir o que existe ✅ concluída em 17/12/2026 ([relatório](sprints/sprint-1.md))
 
-| # | Item | Origem | Pts |
-|---|---|---|---|
-| 1 | Corrigir o IP real atrás do proxy + teste de falsificação | DEF-01 | 1 |
-| 2 | Corrigir `parseMoney` + configurar Vitest + casos de teste | DEF-02 | 2 |
-| 3 | Bloquear edição de OS finalizada na API (409) + teste | DEF-03 | 1 |
-| 4 | Evento "valor alterado" no histórico + teste | DEF-04 | 2 |
-| 5 | CSP e HSTS + teste dos headers | DEF-08 | 1 |
-| 6 | Escapar curingas na busca + validar telefone | DEF-06, DEF-07 | 1 |
+| # | Item | Origem | Pts | Situação |
+|---|---|---|---|---|
+| 1 | Corrigir o IP real atrás do proxy + teste de falsificação | DEF-01 | 1 | ✅ |
+| 2 | Corrigir `parseMoney` + configurar Vitest + casos de teste | DEF-02 | 2 | ✅ |
+| 3 | Bloquear edição de OS finalizada na API (409) + teste | DEF-03 | 1 | ✅ |
+| 4 | Evento "valor alterado" no histórico + teste | DEF-04 | 2 | ✅ |
+| 5 | CSP e HSTS + teste dos headers | DEF-08 | 1 | ✅ |
+| 6 | Escapar curingas na busca + validar telefone | DEF-06, DEF-07 | 1 | ✅ |
 
 ### Sprint 2: pronto para divulgar (obrigatório)
 
