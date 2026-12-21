@@ -9,7 +9,7 @@ COPY frontend/ ./
 RUN npm run build
 
 # 2) Build da API Go com o front embutido no binário (go:embed)
-FROM golang:1.24-alpine AS api
+FROM golang:1.27-alpine AS api
 WORKDIR /src
 COPY backend/go.mod backend/go.sum ./
 RUN go mod download
